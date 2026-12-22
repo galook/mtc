@@ -82,6 +82,7 @@ export class Touch {
     this.pause = h('button', { type: 'button', class: 'glass round', onclick: () => this.set(this.state === 'rest' ? 'ready' : 'rest') });
     const view = h('button', { type: 'button', class: 'glass round', 'aria-label': 'Switch between behind the bike and the helmet', onclick: () => { const at = (v: string) => p.views.querySelector<HTMLElement>(`[data-v=${v}]`); (at('chase')?.getAttribute('aria-checked') === 'true' ? at('rider') : at('chase'))?.click(); } }, draw(EYE));
     const el = h('div', { class: 'touch' }, this.steer.zone, this.lever.zone, rear, h('button', { type: 'button', class: 'primary on', onclick: () => this.set('ready') }, 'Ride on'), h('div', { class: 'quick' }, this.pause, view)); p.canvas.after(el); // under everything drawn over the picture, so that an open menu covers it
+    const foot = p.ride.querySelector<HTMLElement>('.foot'); if (foot) new ResizeObserver(() => p.ride.style.setProperty('--foot', `${foot.offsetHeight}px`)).observe(foot); // "Ride on" stands just above the bar, however many rows that needs
     // a long press, a double tap or a swipe on the controls belongs to the ride, not to the page
     for (const z of [this.steer.zone, this.lever.zone, rear]) { z.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false }); z.addEventListener('contextmenu', (e) => e.preventDefault()); }
     document.addEventListener('gesturestart', (e) => { if (!p.ride.hidden) e.preventDefault(); }, { passive: false }); pinch(p.stage, p.canvas);
