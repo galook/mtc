@@ -9,12 +9,16 @@ export const HOSTS = new Set([
 const UA = process.env.CONTACT ? `turn-sim/0.1 (${process.env.CONTACT.replace(/[^\x20-\x7e]/g, '')})` : 'turn-sim/0.1';
 const MOST = 48 * 2 ** 20;
 
-/** Requests a day to services that run on donations. Overpass asks to stay under 10 000; the others name no number, so they get less. */
-const DAILY: Record<string, number> = { 'overpass-api.de': 5000, 'overpass.private.coffee': 3000, 'overpass.kumi.systems': 3000, 'api.openstreetmap.org': 2000, 'photon.komoot.io': 5000 };
+/**
+ * Requests a day on a public address, where the terms of these free services matter; the README has the links.
+ * The editing API of OpenStreetMap is not for reading only, overpass-api.de is not for apps, and overpass.kumi.systems
+ * is the old name of overpass.private.coffee, which welcomes any project. When it does not answer, the page draws its roads from the map tiles.
+ */
+const DAILY: Record<string, number> = { 'api.openstreetmap.org': 0, 'overpass-api.de': 0, 'overpass.kumi.systems': 0, 'overpass.private.coffee': 5000, 'photon.komoot.io': 5000 };
 let used: Map<string, number> | null = null, day = '';
-/** Starts counting. Meant for a public address; one person at home never gets near these. */
-export const dailyLimits = () => { used = new Map(); };
-function count(host: string) { if (!used || !DAILY[host]) return; const d = new Date().toISOString().slice(0, 10); if (d !== day) { day = d; used.clear(); } const n = used.get(host) ?? 0; if (n >= DAILY[host]) throw new Error(`${host} had enough requests from here today.`); used.set(host, n + 1); }
+/** Follows those limits from here on. */
+export const publicRules = () => { used = new Map(); };
+function count(host: string) { const most = DAILY[host]; if (!used || most === undefined) return; const d = new Date().toISOString().slice(0, 10); if (d !== day) { day = d; used.clear(); } const n = used.get(host) ?? 0; if (n >= most) throw new Error(most ? `${host} had enough requests from here today.` : `${host} is not for public addresses.`); used.set(host, n + 1); }
 
 export function listed(url: string | URL): URL { const u = new URL(url); if (u.protocol !== 'https:' || !HOSTS.has(u.hostname) || u.port || u.username) throw new Error('That address is not on the list.'); return u; }
 

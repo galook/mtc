@@ -6,6 +6,7 @@ Pick a real bend on the map and ride it on a BMW R 1200 GS (liquid-cooled, 2013 
     pnpm dev        # http://localhost:5199
     pnpm test       # physics and riding checks
     pnpm build      # then pnpm preview, http://localhost:5200
+    pnpm start      # serves the build without Vite, http://localhost:5201
 
 It needs an internet connection for the maps, terrain and aerial photos, and a browser with WebGPU or WebGL 2.
 
@@ -14,7 +15,72 @@ Keys: W throttle, S brake, Space rear brake, A and D left and right, Q and E han
 - `src/physics` the bike, tyres, rider and falls. No graphics, runs in tests.
 - `src/world` turns map data and terrain into a road.
 - `src/render` the 3D picture. `src/app` map, settings and charts.
-- `server/geo.ts` fetches and keeps road data for the page.
+- `server` fetches and keeps map data for the page: `geo.ts` roads, terrain, photos and search, `canopy.ts` tree heights, `reach.ts` the list of hosts it may talk to. The rest of the folder is the server without Vite.
 - `tools/blender` builds the bike and rider models. `tools/roads.ts`, `tools/weather.ts` and `tools/keys.ts` ride every built-in bend.
 
 It is a model, not a measurement. Do not use it to judge a safe speed on a real road.
+
+## Sharing
+
+The address holds the bend and every setting that differs from a fresh start there, so a reload or a copied link brings back the same ride. `src/app/link.ts` describes the format and checks everything on the way in. The share button also makes a picture of the moment and a video of the replay. The video is filmed while it plays, so a computer that cannot keep up gets a slow one.
+
+## Hosting
+
+`pnpm build`, then `pnpm start`. It needs Node 22.18 or newer, no other service, and a folder it can write to. Everything is set with environment variables:
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `PORT`, `HOST` | `5201`, `localhost` | Where it listens. `HOST=0.0.0.0` opens it to other computers. |
+| `CONTACT` | none | Your site or mail address, sent to the map services with every request. Set it on a public site: several of them ask for it. |
+| `CLIENT_IP_HEADER` | none | Header in which a proxy in front passes on the visitor's address, for example `CF-Connecting-IP` or `X-Forwarded-For`. Without it, all visitors behind the proxy count as one. Only set it when nobody can get around the proxy, because anyone can send a header. |
+| `CACHE_DIR` | `.cache-public` | Folder for map data. |
+| `CACHE_MB`, `CACHE_DAYS` | `2000`, `30` | Most it may hold, and for how long. It is tidied every two minutes, so it can go over for a moment. |
+
+What it limits, in `server/limits.ts` unless noted:
+
+- Only `GET` and `HEAD`, addresses up to 2048 characters, nothing sent along (`server/site.ts`).
+- Per visitor: 1500 tiles at once, then 15 a second. 10 road requests, then one every 6 seconds. 6 tree requests, then one every 15 seconds. 20 searches, then one a second. One bend takes 150 to 450 tiles.
+- Overall: 64 tiles, 4 road, 6 search and 2 tree requests are worked on at a time. Some more wait, the rest get a 503. After 60 seconds a visitor gets a 504.
+- Going out (`server/reach.ts`): only listed hosts, also after a redirect, 24 requests to one host at a time, 48 MB an answer, and a number of requests a day to the services run by volunteers.
+- Other websites cannot use it as their tile server.
+
+What it needs, measured on an M-series Mac: 475 MB of memory with two tree requests at work, so give it 1 GB. A first visit loads 28 MB of page, mostly surface photos, and 10 to 20 MB of map data for each bend. The server has no HTTPS of its own, and browsers only offer WebGPU and copying to the clipboard over HTTPS, so it needs a proxy in front that adds it.
+
+### As a Cloudflare Worker
+
+Possible for everything except the tree heights. [Worker limits](https://developers.cloudflare.com/workers/platform/limits/) are 128 MB of memory, and on the free plan 10 ms of processor time and 50 outgoing requests for each request, on the paid plan 30 seconds and 10 000.
+
+- The built page fits as static files.
+- `geo.ts` hardly needs processor time. It needs its two disk calls replaced by R2 or the Cache API, `node:crypto` through `nodejs_compat`, and the counters in `limits.ts` replaced by Cloudflare's rate limiting or a Durable Object, because a Worker runs in many places that do not share memory. The daily limits have the same problem.
+- `canopy.ts` took 1 to 5 seconds of processor time, 350 to 410 MB of memory and, in Switzerland, 660 outgoing requests for one bend. The free plan rules it out, and the memory rules it out on any plan. It would have to work through the area in strips and give up the decoded pictures early, or stay on a small server or in a container next to the Worker.
+
+### What the map services allow
+
+Read on 22 December 2026. This is a reading of their terms, not legal advice.
+
+| Source | Through a public server? | What they say |
+| --- | --- | --- |
+| [OpenStreetMap data](https://www.openstreetmap.org/copyright) | Yes | ODbL. Credit it, link the licence. |
+| OpenStreetMap editing API, `api.openstreetmap.org` | **No** | [Not for read-only projects](https://operations.osmfoundation.org/policies/api/). `pnpm start` never uses it. |
+| Overpass, `overpass-api.de` | **No** | An app for others than mappers that relies on it is [named as a problem](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html), and the [list of servers](https://wiki.openstreetmap.org/wiki/Overpass_API#Public_Overpass_API_instances) strongly discourages it. `pnpm start` never uses it. |
+| Overpass, `overpass.private.coffee` | Yes | [Any project, also commercial](https://overpass.private.coffee/), with a user agent that names a contact. Tell them first if it gets big. `overpass.kumi.systems` is its old name. |
+| [OpenFreeMap](https://openfreemap.org/tos/) | **Ask first** | No limit on map views, but the terms forbid collecting data automatically, and a cache on a server comes close to that. Safer: let the browser fetch these tiles from them directly, as the start map already does. |
+| [Photon](https://photon.komoot.io/) | Yes, in moderation | "Please be fair", heavy use is slowed down. No number given. |
+| [Mapterhorn](https://mapterhorn.com/faq/) | Yes | Also commercial, storing is fine, no rate limit today. Link its [list of sources](https://mapterhorn.com/attribution). |
+| [swisstopo](https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices) | Yes | May be passed on, also commercially, with "©swisstopo". Up to 20 000 users a day counts as [fair use](https://www.geo.admin.ch/en/general-terms-of-use-fsdi). |
+| [IGN France](https://cartes.gouv.fr/cgu/) | Yes | [Licence Ouverte](https://www.etalab.gouv.fr/wp-content/uploads/2018/11/open-licence.pdf): name the source and its date. Photo tiles have no rate limit, the height service allows 40 requests a second. |
+| [ČÚZK](https://www.cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-sitovych-sluzeb-CUZK.aspx) | Yes | Any use that does no harm to them. Name "ČÚZK – on-line" and link the terms. The [data](https://cuzk.gov.cz/Predpisy/Podminky-poskytovani-prostor-dat-a-sitovych-sluzeb/Podminky-poskytovani-prostorovych-dat-CUZK.aspx) are CC BY 4.0. |
+| [basemap.at](https://basemap.at/en/) | Yes | CC BY 4.0, also commercial. Has to be named with a link to basemap.at. |
+| [IGN Spain, PNOA](https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetCapabilities) | Yes | CC BY 4.0, "scne.es", stated in the service itself. |
+| [USGS](https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map) | Yes | Public domain, a credit is welcome. Their site refused to be read by a program, so this comes from a search result and should be looked at once by a person. |
+| [EOX Sentinel-2 cloudless](https://cloudless.eox.at/documentation/license) | **Only without commercial use** | 2018 to 2025 are CC BY-NC-SA 4.0. The app uses 2020 wherever no national photo exists, so a site with adverts, payment or a company behind it needs their licence, the 2016 edition (CC BY 4.0) or another source. Shared pictures and videos of such places fall under the same terms. |
+| [Meta and WRI canopy height](https://registry.opendata.aws/dataforgood-fb-forests/) | Yes | CC BY 4.0, open storage at Amazon. |
+
+Before it goes public:
+
+1. The credits in the app are plain text. OpenStreetMap, basemap.at and ČÚZK want links to their sites or terms, so it needs a page or a list with links.
+2. Ask OpenFreeMap about the cache, or fetch its tiles in the browser.
+3. Expect the detailed road data to be missing at times. `overpass.private.coffee` was down when this was tested. The app then builds the bend from the map tiles, with less around the road. A busy site needs an Overpass server of its own or a paid one.
+4. Decide whether there will be anything commercial about it, because of EOX.
+
+**Recommendation:** one small server in Europe, where most of the map services are, with 2 GB of memory and `pnpm start`, and Cloudflare or another proxy in front for HTTPS and for keeping copies of the page's files. It runs the code as it is, tree heights included. A Worker only pays off with many visitors, and the tree heights would still need a server.

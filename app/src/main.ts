@@ -63,7 +63,8 @@ async function restore(l: Linked) {
   Object.assign(c, linkedConditions(l, place!)); flip = l.back; mode = l.who; who.set(mode); setCam(l.view); pickPaint(panel.el, l.paint);
   build(); await view.apply(worldC());
 }
-addEventListener('hashchange', () => { const l = readLink(location.hash); if (l) open(l.lat, l.lon, l.hint, l); });
+// a link pasted into the address of an open page, which may still be busy building another bend
+addEventListener('hashchange', () => { const l = readLink(location.hash), go = () => { if (busy) setTimeout(go, 200); else open(l!.lat, l!.lon, l!.hint, l!); }; if (l) go(); });
 
 function toMap() { ride.hidden = true; playing = false; live = false; picker.open(place ? [place.frame.lat, place.frame.lon] : undefined); history.replaceState(null, '', '#'); }
 

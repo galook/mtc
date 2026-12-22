@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sweep } from '../server/cache';
 import { Budget, visitor, type Allowance, type Handler, type Kind } from '../server/limits';
-import { dailyLimits, listed, reach } from '../server/reach';
+import { listed, publicRules, reach } from '../server/reach';
 import { site } from '../server/site';
 
 const folder = () => mkdtemp(join(tmpdir(), 'turn-sim-')), open: Server[] = []; afterEach(() => { for (const s of open.splice(0)) { s.closeAllConnections(); s.close(); } vi.unstubAllGlobals(); });
@@ -59,7 +59,10 @@ describe('going out', () => {
     expect(await (await reach('https://www.ign.es/c', 1000)).text()).toBe('fine'); await expect(reach('https://www.ign.es/a', 1000)).rejects.toThrow('not on the list'); expect(seen).toEqual(['https://www.ign.es/c', 'https://www.ign.es/a', 'https://www.ign.es/b']);
   });
   it('asks one host for a few things at a time', async () => { let now = 0, most = 0; vi.stubGlobal('fetch', async () => { most = Math.max(most, ++now); await wait(5); now--; return new Response('x'); }); expect(await Promise.all(Array.from({ length: 80 }, () => reach('https://www.ign.es/', 1000).then((r) => r.text())))).toHaveLength(80); expect(most).toBe(24); });
-  it('leaves free services alone after a day’s worth of requests', async () => { vi.stubGlobal('fetch', async () => new Response('x')); dailyLimits(); const u = 'https://api.openstreetmap.org/'; await Promise.all(Array.from({ length: 2000 }, () => reach(u, 5000))); await expect(reach(u, 5000)).rejects.toThrow('enough requests'); expect((await reach('https://www.ign.es/', 5000)).ok).toBe(true); });
+  it('keeps to what the free services allow on a public address', async () => {
+    vi.stubGlobal('fetch', async () => new Response('x')); const osm = 'https://api.openstreetmap.org/', coffee = 'https://overpass.private.coffee/'; expect((await reach(osm, 5000)).ok).toBe(true); publicRules();
+    await expect(reach(osm, 5000)).rejects.toThrow('not for public'); await Promise.all(Array.from({ length: 5000 }, () => reach(coffee, 5000))); await expect(reach(coffee, 5000)).rejects.toThrow('enough requests'); expect((await reach('https://www.ign.es/', 5000)).ok).toBe(true);
+  });
   it('stops reading an answer that is too long', async () => { let sent = 0; vi.stubGlobal('fetch', async () => new Response(new ReadableStream({ pull(c) { sent++; c.enqueue(new Uint8Array(1000)); } }))); await expect(reach('https://www.ign.es/', 1000, {}, 5000)).rejects.toThrow('too much'); expect(sent).toBeLessThan(12); });
 });
 

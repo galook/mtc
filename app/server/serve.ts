@@ -2,7 +2,7 @@
 import { access, constants, mkdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { sweep } from './cache.ts';
-import { dailyLimits } from './reach.ts';
+import { publicRules } from './reach.ts';
 import { site } from './site.ts';
 
 const E = process.env, root = resolve(import.meta.dirname, '..'), stop = (why: string): never => { console.error(why); process.exit(1); };
@@ -10,10 +10,10 @@ const number = (name: string, usual: number, min: number, max: number) => { cons
 const port = number('PORT', 5201, 1, 65535), host = E.HOST || 'localhost', cacheDir = resolve(E.CACHE_DIR || join(root, '.cache-public')), maxBytes = number('CACHE_MB', 2000, 50, 1e6) * 2 ** 20, maxDays = number('CACHE_DAYS', 30, 1, 3650), dist = join(root, 'dist');
 await access(join(dist, 'index.html')).catch(() => stop('There is no built page yet. Run pnpm build first.'));
 await mkdir(cacheDir, { recursive: true }).then(() => access(cacheDir, constants.W_OK)).catch(() => stop(`Cannot write to ${cacheDir}.`));
-dailyLimits();
+publicRules();
 let sweeping = false; const tidy = async () => { if (sweeping) return; sweeping = true; try { const r = await sweep(cacheDir, maxBytes, maxDays); if (r.removed) console.log(`Map data: removed ${r.removed} files, ${Math.round(r.bytes / 2 ** 20)} MB left`); } catch (e) { console.error(e); } finally { sweeping = false; } };
-await tidy(); setInterval(tidy, 120e3).unref();
 const srv = site({ dist, cacheDir, ipHeader: E.CLIENT_IP_HEADER || undefined });
 srv.on('error', (e: NodeJS.ErrnoException) => stop(e.code === 'EADDRINUSE' ? `Port ${port} is taken. Set PORT to another one.` : String(e)));
 srv.listen(port, host, () => console.log(`Turn simulator on http://${host.includes(':') ? `[${host}]` : host}:${port}`));
+void tidy(); setInterval(tidy, 120e3).unref();
 for (const s of ['SIGINT', 'SIGTERM'] as const) process.once(s, () => { srv.close(() => process.exit(0)); srv.closeIdleConnections(); setTimeout(() => process.exit(0), 5000).unref(); });
