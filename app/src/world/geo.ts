@@ -72,14 +72,16 @@ export async function ortho(f: Frame, src: string, max: number, half: number, ta
 
 export interface OsmWay { id: number; tags: Record<string, string>; pts: [number, number][]; nodes: number[] }
 export interface OsmArea { tags: Record<string, string>; /** Outline runs off the loaded map, so its shape is unknown here. */ partial?: boolean; outer: [number, number][][]; inner: [number, number][][] }
-export interface Osm { ways: OsmWay[]; areas: OsmArea[]; trees: [number, number][] }
+/** A single tree on the map; the tags may hold its kind and height. */
+export interface OsmTree { x: number; y: number; tags: Record<string, string> }
+export interface Osm { ways: OsmWay[]; areas: OsmArea[]; trees: OsmTree[] }
 export async function loadOsm(f: Frame, half: number): Promise<Osm> {
   const [s, w] = f.toLatLon(-half, -half), [n, e] = f.toLatLon(half, half), r = await fetch(`/geo/osm?bbox=${[s, w, n, e].map((v) => v.toFixed(5)).join(',')}`, { signal: AbortSignal.timeout(13000) }); if (!r.ok) throw new Error((await r.text()).slice(0, 160) || 'The map service did not answer. Try again in a moment.');
   return parseOsm(f, (await r.json()).elements);
 }
 export function parseOsm(f: Frame, els: any[]): Osm {
-  const N = new Map<number, [number, number]>(), W = new Map<number, OsmWay>(), trees: [number, number][] = [];
-  for (const e of els) if (e.type === 'node') { const p = f.toLocal(e.lat, e.lon); N.set(e.id, p); if (e.tags?.natural === 'tree') trees.push(p); }
+  const N = new Map<number, [number, number]>(), W = new Map<number, OsmWay>(), trees: OsmTree[] = [];
+  for (const e of els) if (e.type === 'node') { const p = f.toLocal(e.lat, e.lon); N.set(e.id, p); if (e.tags?.natural === 'tree') trees.push({ x: p[0], y: p[1], tags: e.tags }); }
   for (const e of els) if (e.type === 'way' && e.nodes) { const nodes = e.nodes.filter((i: number) => N.has(i)), old = W.get(e.id); if (!old || (e.tags && !Object.keys(old.tags).length)) W.set(e.id, { id: e.id, tags: e.tags ?? {}, nodes, pts: nodes.map((i: number) => N.get(i)!) }); }
   const areas: OsmArea[] = [];
   for (const w of W.values()) if (w.nodes.length > 3 && w.nodes[0] === w.nodes[w.nodes.length - 1] && (w.tags.natural || w.tags.landuse || w.tags.building)) areas.push({ tags: w.tags, outer: [w.pts], inner: [] });

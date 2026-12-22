@@ -48,7 +48,9 @@ export function geo(cacheDir = join(process.cwd(), '.cache')): Plugin {
   /** Services that failed a moment ago are left alone for a while. */
   const rest = new Map<string, number>(), up = (u: string) => (rest.get(u) ?? 0) < Date.now(), tired = (u: string) => (e: unknown) => { if (!/no road data/.test(String((e as Error).message))) rest.set(u, Date.now() + 90e3); throw e; };
   const osm = async (s: number, w: number, n: number, e: number) => {
-    const q = `[out:json][timeout:20];(way(${s},${w},${n},${e})[highway];way(${s},${w},${n},${e})[building];way(${s},${w},${n},${e})[natural];way(${s},${w},${n},${e})[landuse];way(${s},${w},${n},${e})[barrier];way(${s},${w},${n},${e})[waterway];relation(${s},${w},${n},${e})[type=multipolygon][natural];relation(${s},${w},${n},${e})[type=multipolygon][landuse];);out body;>;out skel qt;`;
+    // the same things openstreetmap.org would send, so the scenery does not depend on which service answers first
+    const ways = ['highway', 'building', 'building:part', 'natural', 'landuse', 'leisure', 'barrier', 'waterway', 'railway', 'amenity', 'man_made', 'power'], points = ['natural', 'highway', 'barrier', 'amenity', 'man_made', 'power', 'railway'];
+    const q = `[out:json][timeout:20][bbox:${s},${w},${n},${e}];(${ways.map((k) => `way["${k}"];`).join('')}${points.map((k) => `node["${k}"];`).join('')}relation[type=multipolygon];relation[type=building];);out body;>;out skel qt;`;
     const over = OVERPASS.filter(up).map((u) => get(u, 9000, { method: 'POST', body: new URLSearchParams({ data: q }) }).then((r) => osmJson(r.body)).catch(tired(u)));
     const api = new Promise<Buffer>((ok, no) => setTimeout(() => get(`https://api.openstreetmap.org/api/0.6/map.json?bbox=${w},${s},${e},${n}`, 9000, { headers: { Accept: 'application/json' } }).then((r) => ok(osmJson(r.body))).catch(no), over.length ? 2500 : 0));
     api.catch(() => {}); over.forEach((p) => p.catch(() => {}));
@@ -61,7 +63,7 @@ export function geo(cacheDir = join(process.cwd(), '.cache')): Plugin {
       const m = /^\/geo\/tile\/(\w+)\/(\d+)\/(\d+)\/(\d+)$/.exec(u.pathname);
       if (m?.[1] === 'vec') { if (+m[2] !== 14) { res.statusCode = 400; return res.end('bad zoom'); } const url = (await vecUrl((u) => get(u, 8000))).replace('{z}', m[2]).replace('{x}', m[3]).replace('{y}', m[4]); return send(await cached(url, () => get(url, 12000))); }
       if (m && TILES[m[1]]) { const url = TILES[m[1]](m[2], m[3], m[4]); return send(await cached(url, () => get(url, 15000))); }
-      if (u.pathname === '/geo/osm') { const b = (u.searchParams.get('bbox') ?? '').split(',').map(Number); if (b.length !== 4 || b.some((v) => !Number.isFinite(v)) || b[2] - b[0] > 0.05 || b[3] - b[1] > 0.08) { res.statusCode = 400; return res.end('bad bbox'); } const k = b.map((v) => v.toFixed(5)); return send(await cached(`osm3:${k}`, () => osm(+k[0], +k[1], +k[2], +k[3]))); }
+      if (u.pathname === '/geo/osm') { const b = (u.searchParams.get('bbox') ?? '').split(',').map(Number); if (b.length !== 4 || b.some((v) => !Number.isFinite(v)) || b[2] - b[0] > 0.05 || b[3] - b[1] > 0.08) { res.statusCode = 400; return res.end('bad bbox'); } const k = b.map((v) => v.toFixed(5)); return send(await cached(`osm4:${k}`, () => osm(+k[0], +k[1], +k[2], +k[3]))); }
       if (u.pathname === '/geo/search') { const q = (u.searchParams.get('q') ?? '').slice(0, 120); return send(await cached(`q:${q}`, () => get(`https://photon.komoot.io/api/?limit=6&q=${encodeURIComponent(q)}`, 8000))); }
       res.statusCode = 404; res.end();
     } catch (e) { res.statusCode = 502; res.end(String((e as Error).message ?? e)); }
