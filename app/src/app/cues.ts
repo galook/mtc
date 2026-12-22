@@ -87,7 +87,7 @@ const kmh = (v: number) => Math.round(v * 3.6), metres = (m: number) => `${Math.
 
 /** What the player pressed, moment by moment. The bike slows by itself too, so only this tells whether someone braked. */
 export interface Asked { t: number; brake: boolean; gas: boolean }
-export interface Ridden { samples: Sample[]; asked: Asked[]; line: Pick<Line, 'n' | 'v' | 'off'>; zones: Zone[]; ds: number; outcome: Outcome; cause: string }
+export interface Ridden { samples: Sample[]; asked: Asked[]; line: Pick<Line, 'n' | 'v'>; zones: Zone[]; ds: number; outcome: Outcome; cause: string }
 /** One or two sentences on what to do differently, each worked out from the recorded ride against the plan. Says nothing rather than guess. */
 export function advise(r: Ridden): string[] {
   const up = r.samples.filter((q) => !q.pose[15]), V = r.line.v, n = up.length, ds = r.ds; if (n < 10) return [];
@@ -101,16 +101,17 @@ export function advise(r: Ridden): string[] {
     const here = pos(n - 1); if (last.v < 1.8 || r.outcome === 'stopped') { const z = r.zones.find((q) => q.end >= here) ?? r.zones.at(-1); const held = key.slice(-150).some((q) => q.brake); return z ? [held ? `You braked until the bike stopped. Let go sooner and keep at least ${kmh(z.v)} km/h.` : `The bike ran out of speed. Use the throttle to keep at least ${kmh(z.v)} km/h.`] : []; }
     let k = r.zones.findIndex((q) => q.end + 10 / ds >= here); if (k < 0) k = r.zones.length - 1; const g = k < 0 ? null : look(k), over = last.v - plan(n - 1);
     if (g) {
-      const need = kmh(g.z.v), came = kmh(g.came), fast = g.came - g.z.v > 2.2;
-      if (fast && g.on < 0) { out.push(`You did not brake. The bend needs ${need} km/h and you came in at ${came}.`, `Brake at the marker: from ${kmh(g.z.v0)} km/h it takes ${metres((g.z.at - g.z.from) * ds)}.`); return out; }
+      // a fall on the way in is judged by the most the bike was above the plan, and only once the braking point was behind the bike
+      const need = kmh(g.z.v), came = kmh(g.came), p = brakePoint(r.line, g.z, g.on < 0 ? last.v : up[g.on].v, ds), most = Math.max(...up.map((q, j) => (pos(j) >= p ? q.v - plan(j) : 0))), fast = here >= p && (g.reached ? g.came - g.z.v : most) > 2.2;
+      if (fast && g.on < 0) { out.push(`You did not brake. The bend needs ${need} km/h and you still had ${came}.`, `Brake at the marker: from ${kmh(g.z.v0)} km/h it takes ${metres((g.z.at - g.z.from) * ds)}.`); return out; }
       if (fast && g.late > 3) out.push(`You braked ${metres(g.late)} late and still had ${came} km/h where the bend needs ${need}.`);
-      else if (fast) { let off = g.b; while (off > g.on && !braking(off)) off--; out.push((g.b - off) > 12 ? `You let go of the brake ${metres((pos(g.b) - pos(off)) * ds)} too soon and came in at ${came} km/h. The bend needs ${need}.` : `You braked in time but too gently: ${came} km/h where the bend needs ${need}.`); }
-      else if (over > 2.2) { let j = n - 1; while (j > 0 && up[j].v > plan(j) + 0.8) j--; out.push(`You opened the throttle too much: ${kmh(last.v)} km/h where the road allows ${kmh(plan(n - 1))}, starting ${metres((here - pos(j)) * ds)} earlier.`); }
+      else if (fast) { let off = g.b; while (off > g.on && !braking(off)) off--; out.push((g.b - off) > 12 ? `You let go of the brake ${metres((pos(g.b) - pos(off)) * ds)} too soon and still had ${came} km/h. The bend needs ${need}.` : `You braked in time but too gently: ${came} km/h where the bend needs ${need}.`); }
+      else if (over > 2.2) { let j = n - 1; while (j > 0 && up[j].v > plan(j) + 0.8) j--; const gas = key.slice(j).some((q) => q.gas), much = `${kmh(last.v)} km/h where the road allows ${kmh(plan(n - 1))}`; out.push(gas ? `You opened the throttle too much: ${much}.` : `You were too fast: ${much}. It began ${metres((here - pos(j)) * ds)} earlier.`); }
     }
     // what the hands were doing in the half second before it went; the fall itself is not part of it
     let e = n - 1; while (e > 0 && Math.abs(up[e].lean) > 0.8) e--; const near = up.slice(Math.max(0, e - 30), e + 1), lean = Math.round(Math.max(...near.map((q) => Math.abs(q.lean))) * 57.3), brk = key.slice(Math.max(0, e - 30), e + 1).filter((q) => q.brake).length;
     if (brk > near.length * 0.4 && lean > 12) out.push(`You were on the brake while leaning ${lean}°. Finish braking before the bike leans.`);
-    const wide = up[e].d - r.line.off[clamp(Math.round(pos(e)), 0, r.line.n - 1)]; if (!out.length && Math.abs(wide) > 1.1) out.push(`You were ${Math.abs(wide).toFixed(1)} m to the ${wide > 0 ? 'left' : 'right'} of the line.`);
+    const wide = up[e].d; /* recorded from the planned line, not from the middle of the road */ if (!out.length && Math.abs(wide) > 1.1) out.push(`You were ${Math.abs(wide).toFixed(1)} m to the ${wide > 0 ? 'left' : 'right'} of the line.`);
     if (!out.length && last.v < 3.4) out.push(`You were down to ${kmh(last.v)} km/h, too slow to keep a leaning bike up. Keep at least ${kmh(at(V, here))}.`);
     if (!out.length) out.push(`Your speed was within ${Math.max(1, Math.abs(kmh(up[e].v) - kmh(plan(e))))} km/h of the plan, so speed was not the reason.`);
     return out.slice(0, 2);
@@ -127,7 +128,7 @@ export function advise(r: Ridden): string[] {
   });
   costs.sort((a, b) => b.t - a.t); for (const c of costs.slice(0, 2)) out.push(c.say);
   // fast enough: say how close it was
-  if (!out.length) { const over = Math.max(...up.map((q, j) => (pos(j) > (r.zones[0]?.at ?? 0) ? q.v - plan(j) : 0))); out.push(over > 1.5 ? `You carried up to ${kmh(over)} km/h more than the computer rider would.` : 'You kept to the plan all the way: brake a little later next time to gain on it.'); }
+  if (!out.length) { const over = Math.max(...up.map((q, j) => (pos(j) > (r.zones[0]?.at ?? 0) ? q.v - plan(j) : 0))); const late = Math.max(0, ...r.zones.map((_, k) => { const g = look(k); return g.reached ? g.late : 0; })); out.push(late > 3 ? `You braked ${metres(late)} late and it still held${over > 1 ? `, at up to ${kmh(over)} km/h more than the computer rider would carry` : ''}.` : over > 1.5 ? `You carried up to ${kmh(over)} km/h more than the computer rider would.` : 'You kept to the plan all the way: brake a little later next time to gain on it.'); }
   return out;
 }
 

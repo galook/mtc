@@ -3,6 +3,7 @@ import { advise, Best, brakePoint, ownPlan, rideKey, timeAt, zonesOf } from '../
 import { defaults } from '../src/physics/conditions';
 import { Shadow } from '../src/render/ghost';
 import { follow } from './follow';
+import { nearest } from '../src/world/road';
 import { ROADS, sim } from './roads';
 const told = (r: ReturnType<typeof follow>) => advise({ samples: r.s.samples, asked: r.asked, line: r.s.line, zones: r.cues.zones, ds: r.s.road.ds, outcome: r.s.outcome, cause: r.s.cause });
 
@@ -21,6 +22,13 @@ describe('with a speed set for the bend', () => {
 describe('what to change after a ride', () => {
   it('names the metres the brakes came late', () => { let n = 0; for (const [i, late] of [[0, 18], [4, 18], [9, 16], [18, 18]] as const) { const r = follow(i, false, { late, delay: 0.05 }), m = told(r)[0].match(/^You braked (\d+) m late/); if (r.s.outcome === 'made it') continue; n++; expect(m, `${ROADS[i].name}: ${told(r).join(' ')}`).toBeTruthy(); expect(Math.abs(Number(m![1]) - late), told(r)[0]).toBeLessThan(4); } expect(n).toBeGreaterThan(1); }, 60000);
   it('says so when nobody braked, and never claims braking that was not there', () => { const r = follow(0, false, { late: 1e9 }); expect(r.s.outcome).not.toBe('made it'); expect(told(r)[0]).toMatch(/^You did not brake/); });
+  it('does not blame the brakes when the bike fell before the braking point', () => { const r = follow(0, false, { late: 1e9 }), z = r.cues.zones[0], short = r.s.samples.filter((q) => q.s < z.from - 12); expect(short.length).toBeGreaterThan(60); const t = advise({ samples: short, asked: r.asked, line: r.s.line, zones: r.cues.zones, ds: 1, outcome: 'fell', cause: '' }).join(' '); expect(t).not.toMatch(/brake/i); });
+  it('measures the distance to the line, on the side the rider really was', () => {
+    let n = 0; for (const steer of [-1, 1]) for (const i of [0, 4, 9, 15, 18]) { const r = follow(i, false, { steer }), up = r.s.samples.filter((q) => !q.pose[15] && Math.abs(q.lean) < 0.8), q = up[Math.floor(up.length * 0.4)], cut = r.s.samples.filter((p) => p.t <= q.t), m = advise({ samples: cut, asked: [], line: r.s.line, zones: [], ds: 1, outcome: 'fell', cause: '' }).join(' ').match(/([\d.]+) m to the (left|right) of the line/);
+      const o = nearest(r.s.line, q.pose[0], q.pose[1], -1, { i: 0, t: 0, d: 0, dist: 0 }); if (Math.abs(o.d) < 1.5) continue; n++; expect(m, `${ROADS[i].name} ${o.d.toFixed(1)}`).toBeTruthy(); expect(m![2]).toBe(o.d > 0 ? 'left' : 'right'); expect(Math.abs(Number(m![1]) - Math.abs(o.d))).toBeLessThan(0.6); }
+    expect(n).toBeGreaterThan(2);
+  }, 60000);
+  it('says so when braking late went well', () => { for (const i of [3, 15, 18]) { const r = follow(i, false, { late: 10, delay: 0.05 }); expect(r.s.outcome, ROADS[i].name).toBe('made it'); expect(told(r).join(' '), ROADS[i].name).not.toMatch(/kept to the plan/); } expect(told(follow(3, false, { late: 10, delay: 0.05 }))[0]).toMatch(/^You braked (9|10|11) m late and it still held/); }, 60000);
   it('says at most two things', () => { for (const i of [1, 13, 20]) { const t = told(follow(i, false)); expect(t.length).toBeGreaterThan(0); expect(t.length).toBeLessThan(3); } }, 60000);
 });
 
