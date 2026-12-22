@@ -31,11 +31,14 @@ export class Coach {
     this.card = h('div', { class: 'ready', hidden: true }, h('div', { class: 'how-to' }, this.keys, h('button', { type: 'button', class: 'primary', onclick: () => this.go() }, 'Start'), h('small', {}, 'or press any riding key')), this.count, this.plan);
     this.ask.append(this.act, this.to); this.cue = h('div', { class: 'cue', hidden: true }, this.ask, this.bar, this.gap);
     this.notes = h('div', { class: 'advice', hidden: true, role: 'status' }, this.times, this.says, h('button', { type: 'button', onclick: () => this.again() }, 'Ride again (R)'));
-    this.switches = h('div', { class: 'line coach', hidden: true }, cl, ll, h('label', {}, 'Ghost', this.pick.el));
+    const pop = h('div', { class: 'choices', hidden: true }, cl, ll, h('div', { class: 'who' }, h('span', {}, 'Ride against'), this.pick.el)), open = (on: boolean) => { pop.hidden = !on; b.setAttribute('aria-expanded', String(on)); }, b = h('button', { type: 'button', 'aria-expanded': 'false', onclick: () => open(!!pop.hidden) }, 'Guides');
+    this.switches = h('div', { class: 'guides', hidden: true }, b, pop); addEventListener('pointerdown', (e) => { if (!this.switches.contains(e.target as Node)) open(false); }, true); this.switches.addEventListener('keydown', (e) => { if (e.key === 'Escape') { open(false); b.focus(); e.stopPropagation(); } });
     view.root.add(this.ghost.group, this.marks.group);
     addEventListener('keydown', (e) => { if (this.phase !== 'card' || e.metaKey || e.ctrlKey || e.altKey || !this.card.offsetParent || /INPUT|SELECT|TEXTAREA|BUTTON/.test((e.target as HTMLElement).tagName ?? '')) return; if (GO.has(e.key.toLowerCase())) { e.preventDefault(); this.go(); } });
   }
   private get w(): Wants { return this.wants[this.mode === 'raw' ? 'raw' : 'assist']; }
+  /** Puts everything where the ride screen has room for it. */
+  mount(stage: HTMLElement, dock: HTMLElement) { (stage.querySelector('.over') ?? stage).append(this.cue, this.card); const say = stage.querySelector('.result .say'); if (say) say.append(this.notes); else stage.append(this.notes); (dock.querySelector('.tools') ?? dock.lastElementChild!).append(this.switches); }
   private want(o: Partial<Wants>) { Object.assign(this.w, o); try { store?.setItem(PREFS, JSON.stringify(this.wants)); } catch { /* works without */ } this.apply(); }
   private apply() {
     const S = this.sim, on = this.mode !== 'auto' && !!S, w = this.w; this.switches.hidden = !on; this.boxC.checked = w.cues; this.boxL.checked = w.line; const [, mine] = this.pick.el.children as any as HTMLButtonElement[]; mine.disabled = !this.best; mine.title = this.best ? '' : 'Finish this bend once to ride against yourself'; this.pick.set(this.chase); this.marks.group.visible = on && w.line;

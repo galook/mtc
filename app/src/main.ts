@@ -34,7 +34,7 @@ const loadT = h('p', { 'aria-live': 'polite' }), loadB = h('i'), loading = h('di
 const panel = new Panel(c, (w) => changed(w), { map: () => toMap(), flip: () => { flip = !flip; tele.forget(); build(); begin(); }, paint: (x) => { rig.colour(x); shards.paint.set(x); } }), tele = new Telemetry((t) => { if (live) return; playing = false; seek(t); icons(); }), picker = new Picker((la, lo, hint) => open(la, lo, hint)), ride = h('div', { class: 'ride', hidden: true }, panel.el, stage, tele.el); document.body.append(ride, picker.el, loading);
 
 const coach = new Coach(view, () => { begin(); canvas.focus(); });
-stage.append(coach.cue, coach.card, coach.notes); dock.append(coach.switches);
+coach.mount(stage, dock);
 
 const boot = () => (booted ??= (async () => { await view.init(); await rig.load(applyConditions(c)); rig.colour('#a3130f'); shards.paint.set('#a3130f'); view.root.add(rig.group, path.mesh, oldPath.mesh, scars.mesh, shards.mesh); view.scene.add(fx.mesh, rain.mesh); })());
 const icons = () => { playB.replaceChildren(icon(playing ? 'pause' : 'play')); playB.setAttribute('aria-label', playing ? 'Pause' : 'Play'); playB.disabled = live; time.disabled = live; }, setCam = (v: CamMode) => { cam.set(v); lines(v !== 'chase' && v !== 'rider'); if (cams) { cams.mode = v; cams.yaw = 0; cams.cut(); } }, panels = () => { ride.classList.toggle('bare'); fit(); };
