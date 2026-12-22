@@ -1,16 +1,18 @@
 import { passNear } from '../app/places';
 import type { Material } from '../physics/conditions';
-import { Dem, Frame, loadOsm, ortho, pickImagery, type Osm, type Ortho } from './geo';
-import { buildPath, designBank, findCorner, headingsAndCurvature, movingAverage, nearest, smooth, type RoadPath } from './road';
+import { Dem, Frame, inArea, loadOsm, ortho, pickImagery, type Osm, type Ortho } from './geo';
+import { buildPath, designBank, findCorner, headingsAndCurvature, level, movingAverage, nearest, smooth, type RoadPath } from './road';
 import { driveSide } from './sides';
 import { loadTiles } from './tiles';
 import { pickTurn, rideable, RMIN, roadLine, widen, type Hint, type Turn } from './turns';
 
 export interface SideRoad { path: RoadPath; cls: string; paved: boolean }
 export interface Place {
-  name: string; frame: Frame; dem: Dem; osm: Osm; road: RoadPath; cornerAt: number; surface: Material; surfaceKnown: boolean; side: SideRoad[]; cls: string;
+  name: string; frame: Frame; dem: Dem; osm: Osm; road: RoadPath; cornerAt: number; surface: Material; surfaceKnown: boolean; side: SideRoad[]; cls: string; kind: Turn['kind'];
   near: Ortho; mid: Ortho; far: Ortho; credit: string[]; facts: { label: string; value: string; how: 'measured' | 'derived' | 'estimated' }[]; lidar: boolean; altitude: number; traffic: 'right' | 'left';
 }
+/** Fastest change of cross slope along a road, per metre. Built roads roll over gently, scans of the ground do not. */
+const TWIST = 0.005;
 export const NEAR = 420, MID = 2600, FAR = 15000;
 const WIDTH: Record<string, number> = { motorway: 11, trunk: 8, primary: 7, secondary: 6.4, tertiary: 5.8, unclassified: 5, residential: 5.2, service: 3.6, track: 2.8, raceway: 12, living_street: 4.8 };
 
@@ -75,14 +77,18 @@ export async function loadPlace(lat: number, lon: number, say: (t: string, f: nu
   if (lidar && turn.kind === 'bend') { const s = snapToRoadBed(x, y, half, dem); quality = s.quality; shift = s.shift; if (quality > 0.55) { x = s.x; y = s.y; bankM = s.bank; } }
   const decks = cl.pts.filter((_, i) => cl.br[i] && (cl.br[i + 1] || cl.br[i - 1])), onDeck = (a: number, b: number) => { for (let i = 0; i < cl.pts.length - 1; i++) { if (!cl.br[i] || !cl.br[i + 1]) continue; const [px, py] = cl.pts[i], ex = cl.pts[i + 1][0] - px, ey = cl.pts[i + 1][1] - py, t = Math.max(0, Math.min(1, ((a - px) * ex + (b - py) * ey) / (ex * ex + ey * ey || 1))); if (Math.hypot(a - px - ex * t, b - py - ey * t) < 4) return true; } return false; };
   const road = buildPath(x, y, half, dem.height, 1, 12, decks.length ? onDeck : undefined, RMIN, soft);
-  if (bankM && Math.abs(bankM.length - road.n) < 40) { const m = movingAverage(movingAverage(bankM, 6), 5), top = Float64Array.from({ length: road.n }, (_, i) => Math.max(-0.14, Math.min(0.14, m[Math.min(m.length - 1, Math.round((i * (m.length - 1)) / (road.n - 1)))]))); const d = designBank(road.k); for (let i = 0; i < road.n; i++) top[i] += (d[i] - top[i]) * road.span![i]; road.bank.set(movingAverage(movingAverage(top, 3), 3)); } else bankM = null;
+  if (bankM && Math.abs(bankM.length - road.n) < 40) { const m = movingAverage(movingAverage(bankM, 6), 5), top = Float64Array.from({ length: road.n }, (_, i) => Math.max(-0.14, Math.min(0.14, m[Math.min(m.length - 1, Math.round((i * (m.length - 1)) / (road.n - 1)))]))); const d = designBank(road.k); for (let i = 0; i < road.n; i++) top[i] += (d[i] - top[i]) * road.span![i]; road.bank.set(level(movingAverage(movingAverage(top, 3), 3), 1, TWIST)); } else bankM = null;
   say('Loading aerial photos', 0.42); const im = await src; let done = 0; const tick = () => say('Loading aerial photos', 0.42 + 0.14 * ++done);
   const [near, mid, far] = await Promise.all([ortho(f, im.id, im.max, NEAR, 0.2).then((o) => (tick(), o)), ortho(f, im.id, im.max, MID, 1.3).then((o) => (tick(), o)), ortho(f, im.id, im.max, FAR, 9, 3072).then((o) => (tick(), o))]);
   // at a junction the photo shows asphalt in every direction, so the width there comes from the kind of road
   let seen = 0; if (im.max > 16 && turn.kind === 'bend') { const was = { x: road.x.slice(), y: road.y.slice(), z: road.z.slice(), hdg: road.hdg, k: road.k, half: road.half, hw: road.hw.slice() }; seen = measureEdges(road, near, dem, lidar); let m = 0; for (let i = 5; i < road.n - 5; i++) m = Math.max(m, Math.abs(road.k[i])); let w = 0; for (const v of was.k) w = Math.max(w, Math.abs(v)); if (m > Math.max(1 / (RMIN * 0.85), w * 1.5)) { Object.assign(road, was); seen = 0; } }
   if (!seen) widen(road);
-  road.centre = !/no/.test(best.tags.lane_markings ?? '') && road.half > 2.4 && !/service|track|residential|living/.test(best.tags.highway) && surface !== 'sett' && surface !== 'gravel'; road.edge = road.centre && /motorway|trunk|primary|secondary/.test(best.tags.highway);
+  road.oneway = turn.kind === 'roundabout' || (turn.kind !== 'corner' && (/^(yes|true|1|-1)$/.test(best.tags.oneway ?? '') || /roundabout|circular/.test(best.tags.junction ?? '')));
+  // no painted centre line where all lanes run one way, or across a junction
+  road.centre = turn.kind !== 'corner' && !road.oneway && !/no/.test(best.tags.lane_markings ?? '') && road.half > 2.4 && !/service|track|residential|living/.test(best.tags.highway) && surface !== 'sett' && surface !== 'gravel'; road.edge = (road.centre || (road.oneway && road.half > 2.4 && surface !== 'sett' && surface !== 'gravel')) && /motorway|trunk|primary|secondary/.test(best.tags.highway);
   const nr = nearest(road, turn.at[0], turn.at[1], -1, { i: 0, t: 0, d: 0, dist: 0 }), at = nr.i, c = findCorner(road, at, 12);
+  // a road through a car park or an archway: leave out what stands over it, or the rider would see only walls
+  const over = (w: (typeof osm.areas)[number]) => { if (!w.tags.building) return false; for (let i = 0; i < road.n; i += 2) if (inArea(w, road.x[i], road.y[i])) return true; return false; }; osm.areas = osm.areas.filter((w) => !over(w));
   // the other roads, only where they run apart from the one being ridden
   const side: SideRoad[] = []; for (const w of drive) {
     const [paved] = surfaceOf(w.tags), hw = roadWidth(w.tags)[0] / 2, runs: [number, number][][] = []; let run: [number, number][] = [], last: [number, number] | null = null;
@@ -91,7 +97,7 @@ export async function loadPlace(lat: number, lon: number, say: (t: string, f: nu
   }
   const alt = dem.base + dem.height(road.x[c.apex], road.y[c.apex]), i0 = Math.max(0, c.start - 10), i1 = Math.min(road.n - 1, c.end + 10), grade = (road.z[i1] - road.z[i0]) / (i1 - i0), bankPk = Math.max(...Array.from(road.bank.slice(c.start, c.end + 1), Math.abs));
   const [na, nb] = turn.names, name = turn.kind === 'corner' && na && nb && na !== nb ? `${na} into ${nb}` : best.tags.name ? best.tags.name + (best.tags.ref ? ` (${best.tags.ref})` : '') : (lat && passNear(lat, lon)) || (best.tags.ref ? `Road ${best.tags.ref}` : 'Unnamed road');
-  return { name, frame: f, dem, osm, road, cornerAt: c.apex, surface, surfaceKnown, side, cls: best.tags.highway, near, mid, far, lidar: !!bankM, altitude: alt, traffic,
+  return { name, frame: f, dem, osm, road, cornerAt: c.apex, surface, surfaceKnown, side, cls: best.tags.highway, kind: turn.kind, near, mid, far, lidar: !!bankM, altitude: alt, traffic,
     credit: ['Roads © OpenStreetMap contributors (ODbL)', 'Terrain: Mapterhorn and its national sources', `Aerial photo: ${im.credit}`],
     facts: [
       { label: 'Radius', value: `${c.radius.toFixed(0)} m`, how: 'derived' }, { label: 'Turn', value: `${((c.angle * 180) / Math.PI).toFixed(0)}° ${c.left ? 'left' : 'right'}`, how: 'derived' },

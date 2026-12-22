@@ -10,7 +10,7 @@ export interface Line { n: number; x: Float64Array; y: Float64Array; hdg: Float6
 export function planLine(road: RoadPath, c: Conditions, corner: { start: number; end: number }): Line {
   const n = road.n, side = c.traffic === 'right' ? -1 : 1;
   const a = movingAverage(movingAverage(road.k, 7), 5), b = movingAverage(movingAverage(road.k, 26), 16), off = new Float64Array(n);
-  for (let i = 0; i < n; i++) { const h = road.hw[i], two = h > 2.3, lane = two ? h / 2 : 0, room = Math.max(0, (two ? h / 2 : h) - 0.75); off[i] = side * lane + clamp((a[i] - b[i]) * 34, -1, 1) * room * 0.85; }
+  for (let i = 0; i < n; i++) { const h = road.hw[i], two = h > 2.3 && !road.oneway, lane = two ? h / 2 : 0, room = Math.min(2, Math.max(0, (two ? h / 2 : h) - 0.75)); off[i] = side * lane + clamp((a[i] - b[i]) * 34, -1, 1) * room * 0.85; }
   // On the tightest hairpins the inside lane is tighter than a bike can comfortably turn, so riders run wide.
   const RMIN = 6.3; for (let i = 0; i < n; i++) { let m = 0; for (let j = Math.max(0, i - 7); j <= Math.min(n - 1, i + 7); j++) if (Math.abs(road.k[j]) > Math.abs(m)) m = road.k[j]; const sg = Math.sign(m), r = 1 / Math.max(1e-4, Math.abs(m)), edge = Math.max(0, road.hw[i] - 0.95); off[i] = clamp(sg * Math.min(sg * off[i], r - RMIN), -edge, edge); }
   const o = smooth(off, 700, 2), x = new Float64Array(n), y = new Float64Array(n);

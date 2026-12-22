@@ -1,5 +1,5 @@
 import type { OsmWay } from './geo';
-import { ease, headingsAndCurvature, movingAverage, resample, smooth } from './road';
+import { cutBends, ease, headingsAndCurvature, movingAverage, resample, smooth } from './road';
 
 /**
  * Finds the turn someone means when they point at a map: a bend in a road, a corner from one road
@@ -74,9 +74,9 @@ export interface Bend { s: number; e: number; apex: number; radius: number; angl
 export function bendsOf(x: Float64Array, y: Float64Array, px: number, py: number): Bend[] {
   const n = x.length, { hdg, k } = headingsAndCurvature(x, y), ks = movingAverage(k, 4), out: Bend[] = [];
   for (let i = 2; i < n - 2; ) {
-    if (Math.abs(ks[i]) < 0.0025) { i++; continue; } const sg = Math.sign(ks[i]); let e = i, pk = 0; while (e < n - 2 && ks[e] * sg > 0.0025) { pk = Math.max(pk, Math.abs(ks[e])); e++; }
+    if (Math.abs(ks[i]) < 0.0025) { i++; continue; } const sg = Math.sign(ks[i]); let e = i; while (e < n - 2 && ks[e] * sg > 0.0025) e++;
     // two bends the same way with an easier stretch between them are two turns
-    const cuts = [i]; let lo = pk, loAt = i, hi = 0; for (let j = i; j < e; j++) { const v = Math.abs(ks[j]); if (v > hi) { hi = v; if (loAt === cuts[cuts.length - 1]) lo = v; } if (v < lo) { lo = v; loAt = j; } if (hi > 0.012 && lo < hi * 0.3 && v > Math.max(lo * 3, 0.012) && loAt > cuts[cuts.length - 1]) { cuts.push(loAt); hi = v; lo = v; loAt = cuts[cuts.length - 1]; } } cuts.push(e);
+    const cuts = cutBends(ks, i, e);
     for (let c = 1; c < cuts.length; c++) { let s = cuts[c - 1], t = cuts[c], m = 0; for (let j = s; j < t; j++) m = Math.max(m, Math.abs(ks[j])); while (s < t && Math.abs(ks[s]) < m * 0.2) s++; while (t > s && Math.abs(ks[t]) < m * 0.2) t--; const angle = Math.abs(hdg[t] - hdg[s]); if (angle < 0.2 || m < 1 / 500) continue; const v = Array.from(ks.slice(s, t + 1), Math.abs).sort((p, q) => q - p).slice(0, Math.max(1, (t - s + 1) >> 1)); let d = 1e9; for (let j = s; j <= t; j++) d = Math.min(d, Math.hypot(x[j] - px, y[j] - py)); out.push({ s, e: t, apex: (s + t) >> 1, radius: v.length / v.reduce((p, q) => p + q, 0), angle, left: sg > 0, d }); }
     i = e + 1;
   }

@@ -23,19 +23,32 @@ def clear(a):  # the grass scan leaves black where its leaf shapes should be cut
     l = a[..., :3].max(2); r = a.copy(); r[..., 3] *= np.clip((l - 0.1) / 0.08, 0, 1); return r
 grid = lambda cells, cols: np.vstack([np.hstack(cells[i:i + cols]) for i in range(0, len(cells), cols)][::-1])  # picture 0 ends up bottom left, where uv starts
 which = set(sys.argv[3:]) or {'bough', 'leaves', 'tufts', 'fir', 'crown'}
-if 'bough' in which:  # a spruce bough is denser than the scanned fir twig, so layer three
-    B = [load(f'bough_{k}_c') for k in range(4)]; B = [np.roll(b[:, 90:], int(256 - np.average(np.arange(512), weights=b[:, 90:200, 3].sum(1) + 1e-3)), 0) for b in B]; B = [np.dstack([np.asarray(Image.fromarray((b[..., j] * 255).astype(np.uint8)).resize((1024, 512), Image.LANCZOS)) for j in range(4)]).astype(np.float32) / 255 for b in B]; cells = []
-    for k in range(4): c = np.zeros((512, 1024, 4), np.float32); c = over(c, move(B[(k + 1) % 4], 0, 62, 0.74, True)); c = over(c, move(B[(k + 2) % 4], 0, -62, 0.72)); c = over(c, move(B[(k + 3) % 4], 120, 14, 0.8, True)); cells.append(bleed(over(c, move(B[k], 0, 0, 0.99))))
-    save('bough.webp', grid(cells, 2))
+big = lambda b, w, h: np.dstack([np.asarray(Image.fromarray((b[..., j] * 255).astype(np.uint8)).resize((w, h), Image.LANCZOS)) for j in range(4)]).astype(np.float32) / 255
+def facing(n, c, spin=0, flip=False):  # directions turn with the picture, and take the colour picture's outline
+    v = n[..., :3] * 2 - 1; r = v.copy()
+    if spin % 4: q = spin % 4; x, y = v[..., 0], v[..., 1]; r[..., 0], r[..., 1] = [(x, y), (-y, x), (-x, -y), (y, -x)][q]
+    if flip: r[..., 1] = -r[..., 1]
+    return np.dstack([r * 0.5 + 0.5, c[..., 3]])
+if 'bough' in which:  # a spruce bough is denser than the scanned fir twig, so layer several
+    C, N = [load(f'bough_{k}_c') for k in range(4)], [load(f'bough_{k}_n') for k in range(4)]; by = [int(256 - np.average(np.arange(512), weights=b[:, 90:200, 3].sum(1) + 1e-3)) for b in C]
+    C, N = [[big(np.roll(b[:, 90:], d, 0), 1024, 512) for b, d in zip(l, by)] for l in (C, N)]; N = [facing(n, c) for n, c in zip(N, C)]; F = [facing(n, c, flip=True) for n, c in zip(N, C)]; cells, dirs = [], []
+    plan = [(1, 0, 62, 0.74, True), (2, 0, -62, 0.72, False), (3, 60, 96, 0.6, False), (0, 90, -92, 0.62, True), (3, 120, 14, 0.8, True), (0, 0, 0, 0.99, False)]
+    for k in range(4):
+        c, n = np.zeros((512, 1024, 4), np.float32), np.zeros((512, 1024, 4), np.float32)
+        for j, dx, dy, z, fl in plan: q = (k + j) % 4; c = over(c, move(C[q], dx, dy, z, fl)); n = over(n, move(F[q] if fl else N[q], dx, dy, z, fl))
+        cells.append(bleed(c)); dirs.append(bleed(n)[..., :3])
+    save('bough.webp', grid(cells, 2)); save('bough_n.jpg', grid(dirs, 2), 85)
 if 'leaves' in which:
-    L = [load(f'leaf_{k}_c') for k in range(4)]; turn = lambda a, n: np.rot90(a, n).copy(); save('leaves.webp', grid([bleed(over(turn(L[(k + 1) % 4], k + 1), turn(L[k], 0))) for k in range(4)], 2))
+    L, N = [load(f'leaf_{k}_c') for k in range(4)], [load(f'leaf_{k}_n') for k in range(4)]; turn = lambda a, n: np.rot90(a, n).copy(); pairs = [(k, (k + 1) % 4, k + 1) for k in range(4)]
+    save('leaves.webp', grid([bleed(over(turn(L[j], q), L[k])) for k, j, q in pairs], 2)); save('leaves_n.jpg', grid([bleed(over(facing(turn(N[j], q), turn(L[j], q), q), facing(N[k], L[k])))[..., :3] for k, j, q in pairs], 2), 85)
 if 'tufts' in which: save('tufts.webp', grid([bleed(clear(load(f'tuft{k}_0_c'))) for k in range(8)], 4))
 info = json.load(open(META)) if os.path.exists(META) else {}
 def sides(tag): return [load(f'{tag}_{k}_c') for k in range(8)], [load(f'{tag}_{k}_n') for k in range(8)]
+fit = lambda a, w=256, h=1024: np.dstack([np.asarray(Image.fromarray((a[..., j] * 255).astype(np.uint8)).resize((w, h), Image.LANCZOS)) for j in range(4)]).astype(np.float32) / 255  # the app stretches it back by its stored aspect
 def shape(tag): m = re.search(r'SIZE \S+ frame ([\d.]+) ([\d.]+) tree ([\d.]+) ([\d.]+)', open(f'{src}/{tag}.log').read()); w, h, _, t = map(float, m.groups()); return {'aspect': round(w / h, 4), 'pad': round(h / t, 4)}
 def normals(ns): r = []; [r.append(np.dstack([bleed(np.dstack([n[..., :3], n[..., 3]]))[..., :3]])) for n in ns]; return r
 if 'fir' in which:
-    a, an = sides('wholeA'); s, sn = sides('wholeS'); save('fir.webp', np.vstack([np.hstack([bleed(x) for x in s]), np.hstack([bleed(x) for x in a])])); save('fir_n.jpg', np.vstack([np.hstack(normals(sn)), np.hstack(normals(an))]), 85); info['tall'] = shape('wholeA'); info['young'] = shape('wholeS')
+    a, an = sides('wholeA'); s, sn = [[fit(x) for x in l] for l in sides('wholeS')]; save('fir.webp', np.vstack([np.hstack([bleed(x) for x in s]), np.hstack([bleed(x) for x in a])])); save('fir_n.jpg', np.vstack([np.hstack(normals(sn)), np.hstack(normals(an))]), 85); info['tall'] = shape('wholeA'); info['young'] = shape('wholeS')
 if 'crown' in which:  # the scanned tree is a sparse one: hang more of its own crown, from other sides, around and below it
     c, n = sides('wholeL'); h = 512; C, NN = [], []
     def put(im, dx, dy, z, flip): i = Image.fromarray((im * 255).astype(np.uint8)); i = i.transpose(Image.FLIP_LEFT_RIGHT) if flip else i; m = int(h * z); i = i.resize((m, m), Image.LANCZOS); o = Image.new('RGBA', (h, h)); o.paste(i, (int((h - m) / 2 + dx * h), int(h * 0.36 - m * 0.36 + dy * h))); return np.asarray(o).astype(np.float32) / 255

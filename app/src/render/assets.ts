@@ -25,9 +25,10 @@ export async function stack(names: ScanName[], n = 1024): Promise<ScanStack> {
   const [color, normal] = await Promise.all([join('c'), join('n')]); return { color, normal, layer: Object.fromEntries(names.map((m, i) => [m, { at: i, ...about(m) }])) };
 }
 
+export interface Pair { color: THREE.Texture; normal: THREE.Texture }
 /** Scanned plants baked by tools/blender/foliage.py and packed by tools/textures/foliage.py. */
-export interface Foliage { bough: THREE.Texture; leaves: THREE.Texture; tufts: THREE.Texture; bark: Scan; fir: { color: THREE.Texture; normal: THREE.Texture }; crown: { color: THREE.Texture; normal: THREE.Texture }; tall: { aspect: number; pad: number }; young: { aspect: number; pad: number }; broad: { aspect: number; pad: number } }
+export interface Foliage { bough: Pair; leaves: Pair; tufts: THREE.Texture; bark: Scan; fir: Pair; crown: Pair; tall: { aspect: number; pad: number }; young: { aspect: number; pad: number }; broad: { aspect: number; pad: number } }
 export async function foliage(): Promise<Foliage> {
-  const one = async (f: string, srgb: boolean) => { const t = new THREE.Texture((await picture(f)) as any); t.flipY = false; dress(t, srgb); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = 4; return t; }, [bough, leaves, tufts, bark, fc, fn, cc, cn] = await Promise.all([one('bough.webp', true), one('leaves.webp', true), one('tufts.webp', true), scan('bark'), one('fir.webp', true), one('fir_n.jpg', false), one('crown.webp', true), one('crown_n.jpg', false)]);
-  return { bough, leaves, tufts, bark, fir: { color: fc, normal: fn }, crown: { color: cc, normal: cn }, ...plants };
+  const one = async (f: string, srgb: boolean) => { const t = new THREE.Texture((await picture(f)) as any); t.flipY = false; dress(t, srgb); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = 4; return t; }, [bc, bn, lc, ln, tufts, bark, fc, fn, cc, cn] = await Promise.all([one('bough.webp', true), one('bough_n.jpg', false), one('leaves.webp', true), one('leaves_n.jpg', false), one('tufts.webp', true), scan('bark'), one('fir.webp', true), one('fir_n.jpg', false), one('crown.webp', true), one('crown_n.jpg', false)]);
+  return { bough: { color: bc, normal: bn }, leaves: { color: lc, normal: ln }, tufts, bark, fir: { color: fc, normal: fn }, crown: { color: cc, normal: cn }, ...plants };
 }
