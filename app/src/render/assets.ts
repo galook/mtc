@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import plants from './foliage.json';
 import info from './scans.json';
 
 /** Surface scans from polyhaven.com (CC0), packed by tools/textures/pack.py. */
@@ -22,4 +23,11 @@ export async function stack(names: ScanName[], n = 1024): Promise<ScanStack> {
     const t = new THREE.DataArrayTexture(d, n, n, names.length); t.format = THREE.RGBAFormat; return dress(t, k === 'c');
   };
   const [color, normal] = await Promise.all([join('c'), join('n')]); return { color, normal, layer: Object.fromEntries(names.map((m, i) => [m, { at: i, ...about(m) }])) };
+}
+
+/** Scanned plants baked by tools/blender/foliage.py and packed by tools/textures/foliage.py. */
+export interface Foliage { bough: THREE.Texture; leaves: THREE.Texture; tufts: THREE.Texture; bark: Scan; fir: { color: THREE.Texture; normal: THREE.Texture }; crown: { color: THREE.Texture; normal: THREE.Texture }; tall: { aspect: number; pad: number }; young: { aspect: number; pad: number }; broad: { aspect: number; pad: number } }
+export async function foliage(): Promise<Foliage> {
+  const one = async (f: string, srgb: boolean) => { const t = new THREE.Texture((await picture(f)) as any); t.flipY = false; dress(t, srgb); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = 4; return t; }, [bough, leaves, tufts, bark, fc, fn, cc, cn] = await Promise.all([one('bough.webp', true), one('leaves.webp', true), one('tufts.webp', true), scan('bark'), one('fir.webp', true), one('fir_n.jpg', false), one('crown.webp', true), one('crown_n.jpg', false)]);
+  return { bough, leaves, tufts, bark, fir: { color: fc, normal: fn }, crown: { color: cc, normal: cn }, ...plants };
 }

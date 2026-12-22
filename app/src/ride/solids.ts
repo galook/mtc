@@ -28,14 +28,16 @@ export class Barrier {
   get force() { return this.hits.reduce((a, h) => Math.max(a, h.force), 0); }
   push = (b: Bike) => {
     this.hits.length = 0; const c = b.pos; if (Math.hypot(c[0] - this.at[0], c[1] - this.at[1]) > 1) { this.solids.near(c[0], c[1], this.set); this.at = [c[0], c[1]]; } if (!this.set.size) return;
-    const one = (link: number, p: ArrayLike<number>, pad: number) => {
+    let worst = 0, nx = 0, ny = 0, top = 0; const one = (link: number, p: ArrayLike<number>, pad: number) => {
       const x = b.point(link, p); for (const s of this.set) {
         const q = inside(s, x[0], x[1], x[2], pad, c[0], c[1]); if (!q) continue; const o = link * 3, W = b.W, V = b.V, dx = x[0] - b.P[o], dy = x[1] - b.P[o + 1], dz = x[2] - b.P[o + 2], vx = V[o] + W[o + 1] * dz - W[o + 2] * dy, vy = V[o + 1] + W[o + 2] * dx - W[o] * dz, vz = V[o + 2] + W[o] * dy - W[o + 1] * dx;
         const vn = vx * q.nx + vy * q.ny; if (b.riderOn && (vn > -1.2 || x[2] - s.z > 0.55)) continue; // a rider in control can lean the bars over a rail or brush along it
         const N = Math.max(0, Math.min(20000, 1.3e5 * q.pen - 4200 * vn)); if (N <= 0) continue; const sx = vx - vn * q.nx, sy = vy - vn * q.ny, sl = Math.hypot(sx, sy, vz), f = (0.25 * N) / Math.max(0.3, sl); b.force(link, x[0], x[1], x[2], q.nx * N - sx * f, q.ny * N - sy * f, -vz * f);
-        this.hits.push({ x: x[0], y: x[1], z: x[2], up: Math.max(0, x[2] - s.z), force: N, into: Math.max(0, -vn), vx: sx, vy: sy, what: s.what }); return;
+        this.hits.push({ x: x[0], y: x[1], z: x[2], up: Math.max(0, x[2] - s.z), force: N, into: Math.max(0, -vn), vx: sx, vy: sy, what: s.what }); if (N > worst) { worst = N; nx = q.nx; ny = q.ny; top = s.z + s.top; } return;
       }
     };
     for (const h of b.p.hard) one(h.link, h.p, 0.03); for (const [l, p] of TYRES) one(l, p, 0.05);
+    // The points above only turn the bike. What stops it is the bike and the rail crumpling, which takes most of the speed into the rail within half a metre or so.
+    const vn = b.u[0] * nx + b.u[1] * ny; if (worst && vn < -0.5 && c[2] < top + 0.4) { const F = (-b.totalMass * vn) / 0.016, tx = b.u[0] - vn * nx, ty = b.u[1] - vn * ny, f = (0.2 * F) / Math.max(1, Math.hypot(tx, ty)); b.force(L.main, c[0], c[1], c[2], nx * F - tx * f, ny * F - ty * f, 0); }
   };
 }

@@ -70,5 +70,14 @@
    0.0189
   ],
   "from": "https://polyhaven.com/a/forest_leaves_03"
+ },
+ "bark": {
+  "size": 2.0,
+  "mean": [
+   0.1386,
+   0.089,
+   0.0541
+  ],
+  "from": "https://polyhaven.com/a/pine_bark"
  }
 }
