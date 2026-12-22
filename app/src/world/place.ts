@@ -87,8 +87,8 @@ export async function loadPlace(lat: number, lon: number, say: (t: string, f: nu
   // no painted centre line where all lanes run one way, or across a junction
   road.centre = turn.kind !== 'corner' && !road.oneway && !/no/.test(best.tags.lane_markings ?? '') && road.half > 2.4 && !/service|track|residential|living/.test(best.tags.highway) && surface !== 'sett' && surface !== 'gravel'; road.edge = (road.centre || (road.oneway && road.half > 2.4 && surface !== 'sett' && surface !== 'gravel')) && /motorway|trunk|primary|secondary/.test(best.tags.highway);
   const nr = nearest(road, turn.at[0], turn.at[1], -1, { i: 0, t: 0, d: 0, dist: 0 }), at = nr.i, c = findCorner(road, at, 12);
-  // a road through a car park or an archway: leave out what stands over it, or the rider would see only walls
-  const over = (w: (typeof osm.areas)[number]) => { if (!w.tags.building) return false; for (let i = 0; i < road.n; i += 2) if (inArea(w, road.x[i], road.y[i])) return true; return false; }; osm.areas = osm.areas.filter((w) => !over(w));
+  // a road under a building: a short passage gets an archway, under anything longer the rider would see only walls
+  const over = (w: (typeof osm.areas)[number]) => { if (!w.tags.building) return false; let m = 0; for (let i = 0; i < road.n; i += 2) for (const d of [0, road.hw[i], -road.hw[i]]) if (inArea(w, road.x[i] - Math.sin(road.hdg[i]) * d, road.y[i] + Math.cos(road.hdg[i]) * d)) { m += 2; break; } w.through = m > 0; return m > 40; }; osm.areas = osm.areas.filter((w) => !over(w));
   // the other roads, only where they run apart from the one being ridden
   const side: SideRoad[] = []; for (const w of drive) {
     const [paved] = surfaceOf(w.tags), hw = roadWidth(w.tags)[0] / 2, runs: [number, number][][] = []; let run: [number, number][] = [], last: [number, number] | null = null;

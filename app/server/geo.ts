@@ -17,6 +17,7 @@ export const TILES: Record<string, Tile> = {
   fr: (z, x, y) => `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&FORMAT=image/jpeg&TILEMATRIXSET=PM&TILEMATRIX=${z}&TILEROW=${y}&TILECOL=${x}`,
   cz: (z, x, y) => `https://ags.cuzk.gov.cz/arcgis1/rest/services/ORTOFOTO_WM/MapServer/tile/${z}/${y}/${x}`,
   es: (z, x, y) => `https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX=${z}&TILEROW=${y}&TILECOL=${x}`,
+  nl: (z, x, y) => `https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_orthoHR/EPSG:3857/${z}/${x}/${y}.jpeg`,
   us: (z, x, y) => `https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/${z}/${y}/${x}`,
   s2: (z, x, y) => `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/${z}/${y}/${x}.jpg`,
 };
@@ -52,20 +53,26 @@ export function geo(cacheDir = join(process.cwd(), '.cache')): Plugin {
   /** Services that failed a moment ago are left alone for a while. */
   const rest = new Map<string, number>(), up = (u: string) => (rest.get(u) ?? 0) < Date.now(), tired = (u: string) => (e: unknown) => { if (!/no road data/.test(String((e as Error).message))) rest.set(u, Date.now() + 90e3); throw e; };
   const osm = async (s: number, w: number, n: number, e: number) => {
-    const q = `[out:json][timeout:20];(way(${s},${w},${n},${e})[highway];way(${s},${w},${n},${e})[building];way(${s},${w},${n},${e})[natural];way(${s},${w},${n},${e})[landuse];way(${s},${w},${n},${e})[barrier];way(${s},${w},${n},${e})[waterway];relation(${s},${w},${n},${e})[type=multipolygon][natural];relation(${s},${w},${n},${e})[type=multipolygon][landuse];);out body;>;out skel qt;`;
-    const over = OVERPASS.filter(up).map((u) => get(u, 9000, { method: 'POST', body: new URLSearchParams({ data: q }) }).then((r) => osmJson(r.body)).catch(tired(u)));
-    const api = new Promise<Buffer>((ok, no) => setTimeout(() => get(`https://api.openstreetmap.org/api/0.6/map.json?bbox=${w},${s},${e},${n}`, 9000, { headers: { Accept: 'application/json' } }).then((r) => ok(osmJson(r.body))).catch(no), over.length ? 2500 : 0));
+    // the same things openstreetmap.org would send, so the scenery does not depend on which service answers first
+    const ways = ['highway', 'building', 'building:part', 'natural', 'landuse', 'leisure', 'barrier', 'waterway', 'railway', 'amenity', 'man_made', 'power'], points = ['natural', 'highway', 'barrier', 'amenity', 'man_made', 'power', 'railway'];
+    const q = `[out:json][timeout:20][bbox:${s},${w},${n},${e}];(${ways.map((k) => `way["${k}"];`).join('')}${points.map((k) => `node["${k}"];`).join('')}relation[type=multipolygon];relation[type=building];);out body;>;out skel qt;`;
+    /** Some mirrors stopped following the map months ago. What they send is kept for when nobody else answers. */
+    let old: Buffer | null = null; const current = (u: string) => (b: Buffer) => { const at = Date.parse(/"timestamp_osm_base":\s*"([^"]+)"/.exec(b.toString('utf8', 0, 600))?.[1] ?? ''); if (Date.now() - at < 14 * 86400e3) return b; old ??= b; rest.set(u, Date.now() + 6 * 3600e3); throw new Error('an outdated copy of the map'); };
+    const over = OVERPASS.filter(up).map((u) => get(u, 9000, { method: 'POST', body: new URLSearchParams({ data: q }) }).then((r) => osmJson(r.body)).catch(tired(u)).then(current(u)));
+    /** The service refuses squares with more than 50,000 points, which a dense old town has, so then ask for its quarters. */
+    const square = async (a: number[], cuts = 1): Promise<Buffer> => { const [y0, x0, y1, x1] = a, r = await get(`https://api.openstreetmap.org/api/0.6/map.json?bbox=${x0},${y0},${x1},${y1}`, 9000, { headers: { Accept: 'application/json' } }); if (r.status !== 400 || !cuts || !/too many nodes/.test(r.body.toString('utf8', 0, 200))) return osmJson(r.body); const y = +((y0 + y1) / 2).toFixed(6), x = +((x0 + x1) / 2).toFixed(6), parts = await Promise.all([[y0, x0, y, x], [y0, x, y, x1], [y, x0, y1, x], [y, x, y1, x1]].map((q) => square(q, cuts - 1))), seen = new Map<string, unknown>(); for (const p of parts) for (const el of JSON.parse(p.toString()).elements) seen.set(`${el.type}${el.id}`, el); return Buffer.from(JSON.stringify({ elements: [...seen.values()] })); };
+    const api = new Promise<Buffer>((ok, no) => setTimeout(() => square([s, w, n, e]).then(ok).catch(no), over.length ? 2500 : 0));
     api.catch(() => {}); over.forEach((p) => p.catch(() => {}));
-    try { return { body: await Promise.any([...over, api]), type: 'application/json', status: 200 }; } catch (e) { const all = (e as AggregateError).errors ?? [e]; throw new Error(all.find((x: Error) => /no road data/.test(x.message))?.message ?? 'The map service did not answer. Try again in a moment.'); }
+    try { return { body: await Promise.any([...over, api]), type: 'application/json', status: 200 }; } catch (e) { if (old) return { body: old, type: 'application/json', status: 203 }; /* not kept in the cache */ const all = (e as AggregateError).errors ?? [e]; throw new Error(all.find((x: Error) => /no road data/.test(x.message))?.message ?? 'The map service did not answer. Try again in a moment.'); }
   };
   const handle = async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const u = new URL(req.url ?? '/', 'http://x'); if (!u.pathname.startsWith('/geo/')) return next();
-    const send = (r: { body: Buffer; type: string; status: number }) => { res.statusCode = r.status; res.setHeader('Content-Type', r.type); res.setHeader('Cache-Control', 'public, max-age=604800'); res.end(r.body); };
+    const send = (r: { body: Buffer; type: string; status: number }) => { res.statusCode = r.status; res.setHeader('Content-Type', r.type); res.setHeader('Cache-Control', r.status === 203 ? 'no-store' : 'public, max-age=604800'); res.end(r.body); };
     try {
       const m = /^\/geo\/tile\/(\w+)\/(\d+)\/(\d+)\/(\d+)$/.exec(u.pathname);
       if (m?.[1] === 'vec') { if (+m[2] !== 14) { res.statusCode = 400; return res.end('bad zoom'); } const url = (await vecUrl((u) => get(u, 8000), join(cacheDir, 'vec-address.txt'))).replace('{z}', m[2]).replace('{x}', m[3]).replace('{y}', m[4]); return send(await cached(url, () => get(url, 12000))); }
       if (m && TILES[m[1]]) { const url = TILES[m[1]](m[2], m[3], m[4]); return send(await cached(url, () => get(url, 15000))); }
-      if (u.pathname === '/geo/osm') { const b = (u.searchParams.get('bbox') ?? '').split(',').map(Number); if (b.length !== 4 || b.some((v) => !Number.isFinite(v)) || b[2] - b[0] > 0.05 || b[3] - b[1] > 0.08) { res.statusCode = 400; return res.end('bad bbox'); } const k = b.map((v) => v.toFixed(5)); return send(await cached(`osm3:${k}`, () => osm(+k[0], +k[1], +k[2], +k[3]))); }
+      if (u.pathname === '/geo/osm') { const b = (u.searchParams.get('bbox') ?? '').split(',').map(Number); if (b.length !== 4 || b.some((v) => !Number.isFinite(v)) || b[2] - b[0] > 0.05 || b[3] - b[1] > 0.08) { res.statusCode = 400; return res.end('bad bbox'); } const k = b.map((v) => v.toFixed(5)); return send(await cached(`osm5:${k}`, () => osm(+k[0], +k[1], +k[2], +k[3]))); }
       if (u.pathname === '/geo/search') { const q = (u.searchParams.get('q') ?? '').slice(0, 120); return send(await cached(`q:${q}`, () => get(`https://photon.komoot.io/api/?limit=6&q=${encodeURIComponent(q)}`, 8000))); }
       res.statusCode = 404; res.end();
     } catch (e) { res.statusCode = 502; res.end(String((e as Error).message ?? e)); }
