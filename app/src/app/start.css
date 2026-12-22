@@ -1,0 +1,102 @@
+/* The first screen: the bends to choose from, the map, and what is shown while a bend is built. */
+.picker { position: fixed; inset: 0; display: grid; grid-template-columns: clamp(340px, 47vw, 780px) minmax(0, 1fr); }
+.picker aside { background: var(--deep); display: flex; flex-direction: column; min-height: 0; min-width: 0; container-type: inline-size; }
+.picker header { position: relative; padding: 20px 24px 16px; display: grid; grid-template-columns: 1fr; gap: 16px 24px; align-items: center; }
+.picker header .note { margin-top: -8px; }
+.search { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; background: var(--raise); border-radius: 8px; color: var(--ink3); }
+.search:focus-within { outline: 2px solid var(--amber-ink); }
+.search input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; font: inherit; color: var(--ink); }
+.search input::placeholder { color: var(--ink3); }
+.hits { background: var(--card); border-radius: 12px; padding: 4px; }
+.hits:empty { display: none; }
+.hits > .note { padding: 8px 12px; margin: 0 !important; }
+.place { width: 100%; height: auto; padding: 8px 12px; display: grid; justify-items: start; justify-content: start; gap: 0; background: none; text-align: left; font-size: 15px; }
+.place small { font-weight: 400; }
+.place:hover { background: var(--raise); }
+.picker footer { padding: 16px 24px 20px; display: grid; gap: 12px; border-top: 1px solid var(--line); }
+
+/* cards */
+.places { flex: 1; overflow: auto; padding: 8px 24px 24px; display: grid; gap: 28px; align-content: start; scrollbar-width: thin; scrollbar-color: #3a3a3f transparent; }
+.pass { min-width: 0; }
+.pass h2 { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+.pass h2 small { font: 400 14px/20px Barlow, system-ui, sans-serif; }
+.pass h2 .quiet { margin: -4px -8px -4px auto; font: 500 13px/20px Barlow, system-ui, sans-serif; }
+.bends { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; }
+.card, .card:hover, .card:active:not(:disabled) { background: none; }
+.card { height: auto; padding: 0; display: grid; align-content: start; justify-content: stretch; gap: 0; text-align: left; font-weight: 400; border-radius: 10px; }
+.card strong { font: 500 17px/22px 'Barlow Semi Condensed', Barlow, sans-serif; margin-top: 8px; font-variant-numeric: tabular-nums; }
+.card small { color: var(--ink2); text-wrap: pretty; font-variant-numeric: tabular-nums; }
+.shot { position: relative; display: block; aspect-ratio: 16 / 10; border-radius: 10px; overflow: hidden; background: var(--card); }
+.shot img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.card[aria-current=true] .shot { outline: 2px solid var(--amber); outline-offset: 2px; }
+.go { position: absolute; left: 8px; bottom: 8px; display: none; align-items: center; gap: 6px; height: 32px; padding: 0 14px 0 10px; border-radius: 8px; background: var(--amber); color: #171006; font-size: 15px; font-weight: 500; }
+.card[aria-current=true] .go { display: flex; }
+/* with an odd number of bends the first one gets the whole width */
+.bends > :first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+.bends > :first-child:nth-last-child(odd) .shot { aspect-ratio: 16 / 8; }
+/* the bends ridden lately stay on one line */
+.ridden .bends { display: flex; gap: 12px; overflow-x: auto; margin: -4px -24px 0; padding: 4px 24px 8px; scroll-padding: 24px; scrollbar-width: none; }
+.ridden .card { flex: 0 0 152px; }
+.ridden .bends > .card .shot { aspect-ratio: 16 / 10; }
+.ridden .card strong { font-size: 15px; line-height: 20px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@container (min-width: 540px) {
+  .picker header { grid-template-columns: 1fr 260px; }
+  .picker header > .brand { grid-area: 1 / 1; } .picker header > .search { grid-area: 1 / 2; } .picker header > h1, .picker header > .note { grid-column: 1 / -1; } .picker h1 { margin-top: 4px; }
+  .hits { position: absolute; right: 24px; top: 64px; width: 260px; z-index: 3; background: var(--card); box-shadow: 0 12px 32px rgb(0 0 0 / .5); }
+  .picker footer { grid-template-columns: 200px 1fr; gap: 20px; align-items: center; }
+  .bends { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 12px; }
+  .bends > :first-child:nth-last-child(odd) { grid-column: auto; } .bends > :first-child:nth-last-child(odd) .shot { aspect-ratio: 16 / 10; }
+  .bends > :first-child:nth-last-child(3n + 1) { grid-column: 1 / -1; } .bends > :first-child:nth-last-child(3n + 1) .shot { aspect-ratio: 3 / 1; }
+}
+
+/* a bend from above, every one to the same scale; --w is the width of its road in metres */
+.shape path { fill: none; stroke-width: var(--w); stroke-linejoin: round; }
+.shape .edge, .shape .done, .shape .bike { display: none; }
+.shape .road { stroke: rgb(237 237 237 / .42); }
+.shape .turn { stroke: var(--amber); stroke-dasharray: 1; }
+.shot .shape { position: absolute; right: 8px; bottom: 8px; width: 48px; height: 48px; border-radius: 8px; background: rgb(15 15 16 / .78); }
+.shot.drawn .shape { inset: 0; width: 100%; height: 100%; background: none; mask: radial-gradient(farthest-side, #000 45%, transparent); }
+.card:hover .shape .turn, .card:focus-visible .shape .turn { animation: trace .9s var(--ease); }
+@keyframes trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+
+.map { background: #e8e4d8; min-width: 0; }
+.dot { width: 24px; height: 24px; padding: 0; background: none; }
+.dot:hover { background: none; }
+.dot::after { content: ''; width: 12px; height: 12px; border-radius: 50%; background: var(--amber); border: 2px solid #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .45); }
+.turn-tip { position: absolute; left: 0; top: 0; z-index: 2; padding: 6px 10px; border-radius: 8px; background: var(--deep); color: var(--ink); font-size: 13px; line-height: 16px; font-weight: 500; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
+
+/* while a bend is built */
+.loading { position: fixed; inset: 0; display: grid; align-items: center; overflow: hidden; background: var(--page); }
+.loading > div { position: relative; width: min(400px, 38vw); margin-left: clamp(24px, 9vw, 160px); display: grid; gap: 12px; }
+.loading p { color: var(--ink2); min-height: 20px; }
+.about { display: grid; gap: 24px; margin: 20px 0 12px; }
+.about:empty { display: none; }
+.about h1 { font-size: 48px; line-height: 50px; }
+.about dl { grid-template-columns: 1fr 1fr; gap: 16px 24px; }
+.about dt { font-size: 14px; color: var(--ink3); }
+.about dd { text-align: left; font: 500 24px/28px 'Barlow Semi Condensed', Barlow, sans-serif; }
+.about dd::first-letter { text-transform: uppercase; }
+.loading > .shape { position: absolute; right: -8vh; top: -10vh; width: 120vh; height: 120vh; mask: radial-gradient(closest-side, #000 60%, transparent); animation: arrive .5s var(--ease); }
+.loading .shape .edge { display: inline; stroke: #77777d; stroke-width: calc(var(--w) + .7); }
+.loading .shape .road { stroke: #262629; }
+.loading .shape .turn { display: none; }
+.loading .shape .done { display: inline; stroke: var(--amber); stroke-width: 1.1; stroke-dasharray: 1; }
+.loading .shape .bike { display: inline; fill: var(--ink); stroke: var(--amber); stroke-width: .9; }
+.bar { height: 4px; border-radius: 2px; background: var(--raise); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--amber); transform-origin: 0 0; transform: scaleX(0); transition: transform .4s var(--ease); }
+.loading:not(.plain) .bar { display: none; }
+@keyframes arrive { from { opacity: 0; } }
+
+@media (max-width: 720px) {
+  /* everything above the map scrolls together, only the button stays */
+  .picker { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) 36vh; }
+  .picker aside { display: block; overflow: auto; scrollbar-width: none; }
+  .picker header { padding: 16px 16px 12px; gap: 12px; } .picker h1 { margin: 0; font-size: 24px; line-height: 28px; } .picker header .note { margin-top: 0; }
+  .places { padding: 4px 16px 20px; overflow: visible; gap: 24px; }
+  .ridden .bends { margin-inline: -16px; padding-inline: 16px; }
+  .picker footer { display: contents; } .picker footer .primary { position: sticky; bottom: 12px; z-index: 2; width: calc(100% - 32px); margin: 0 16px; box-shadow: 0 4px 20px rgb(0 0 0 / .5); } .picker footer .note { padding: 20px 16px 24px; }
+  .loading { align-items: end; }
+  .loading > div { width: auto; margin: 0 24px 40px; } .about { gap: 16px; } .about h1 { font-size: 36px; line-height: 38px; } .about dl { gap: 12px 24px; } .about dd { font-size: 20px; line-height: 24px; }
+  .loading > .shape { right: 50%; top: 0; translate: 50% 0; width: 58vh; height: 58vh; }
+}
+@media (prefers-reduced-motion: reduce) { .card .shape .turn, .loading > .shape { animation: none !important; } }

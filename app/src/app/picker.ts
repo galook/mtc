@@ -2,6 +2,8 @@ import * as maplibregl from 'maplibre-gl'; import 'maplibre-gl/dist/maplibre-gl.
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { h, icon } from './dom';
 import { PASSES } from './places';
+import { Cards } from './cards';
+import { drawChosen, flyToBend } from './chosen';
 import { Frame, type Osm } from '../world/geo'; import { driveSide } from '../world/sides'; import { loadTiles } from '../world/tiles'; import { describe, pickTurn, type Hint, type Turn } from '../world/turns';
 
 maplibregl.setWorkerUrl(workerUrl);
@@ -10,15 +12,18 @@ const CLOSE = 11.5;
 interface Found { t: Turn; lat: number; lon: number; line: [number, number][]; /** further away than the pointer reaches */ far: boolean }
 /** Map where the rider picks a turn: the one under the pointer lights up, a click rides it. */
 export class Picker {
-  el: HTMLElement; private map: maplibregl.Map | null = null; private mark: maplibregl.Marker | null = null; private at: [number, number] | null = null; private go: HTMLButtonElement; private note: HTMLElement; private holder: HTMLElement; private rows: HTMLButtonElement[] = []; private hint: Hint | undefined; private tip = h('div', { class: 'turn-tip', hidden: true }); private blocks = new Map<string, Promise<{ f: Frame; osm: Osm }>>(); private shown = ''; private turn = 0;
+  el: HTMLElement; private map: maplibregl.Map | null = null; private mark: maplibregl.Marker | null = null; private at: [number, number] | null = null; private go: HTMLButtonElement; private note: HTMLElement; private holder: HTMLElement; private hint: Hint | undefined; private tip = h('div', { class: 'turn-tip', hidden: true }); private blocks = new Map<string, Promise<{ f: Frame; osm: Osm }>>(); private shown = ''; private turn = 0;
+  private cards: Cards;
   constructor(private choose: (lat: number, lon: number, hint?: Hint) => void) {
+    this.cards = new Cards({ pick: (b, name) => { this.select(b.lat, b.lon, name, b.hint); if (this.map) flyToBend(this.map, b); }, ride: (b) => this.choose(b.lat, b.lon, b.hint) });
     this.holder = h('div', { class: 'map' }); this.go = h('button', { class: 'primary', type: 'button', disabled: true, onclick: () => this.at && this.choose(...this.at, this.hint) }, 'Ride this turn'); this.note = h('p', { class: 'note', 'aria-live': 'polite' }, 'Click any turn on the map, or start from one of these.');
     const box = h('input', { type: 'search', placeholder: 'Town, pass or road', 'aria-label': 'Search the map', autocomplete: 'off' }), hits = h('div', { class: 'hits' }); let timer = 0, turn = 0;
     box.addEventListener('input', () => { clearTimeout(timer); const q = box.value.trim(); if (q.length < 3) { hits.replaceChildren(); return; } timer = window.setTimeout(async () => { const me = ++turn; try { const r = await fetch(`/geo/search?q=${encodeURIComponent(q)}`), j = await r.json(); if (me !== turn) return; const rows = (j.features ?? []).map((f: any) => { const p = f.properties, [lon, lat] = f.geometry.coordinates; return h('button', { type: 'button', class: 'place', onclick: () => { hits.replaceChildren(); box.value = p.name ?? ''; this.map?.flyTo({ center: [lon, lat], zoom: 15, duration: 1600 }); } }, h('span', {}, p.name ?? 'Unnamed'), h('small', {}, [p.state, p.country].filter(Boolean).join(', '))); }); hits.replaceChildren(...(rows.length ? rows : [h('p', { class: 'note' }, 'Nothing found with that name')])); } catch { if (me === turn) hits.replaceChildren(h('p', { class: 'note' }, 'Search is not answering right now')); } }, 320); });
-    const list = h('div', { class: 'places' }); for (const p of PASSES) { const b = h('button', { type: 'button', class: 'place', onclick: () => { this.select(...p.bends[0], p.name); this.map?.flyTo({ center: [p.bends[0][1], p.bends[0][0]], zoom: 15.2, duration: 1800 }); } }, h('span', {}, p.name), h('small', {}, `${p.where}, ${p.note}`)); this.rows.push(b); list.append(b); }
+    const list = this.cards.el;
     this.el = h('section', { class: 'picker' }, h('aside', {}, h('header', {}, h('div', { class: 'brand' }, h('i', { class: 'post' }), 'Turn simulator'), h('h1', {}, 'Pick a real turn and ride it on an R 1200 GS'), h('label', { class: 'search' }, icon('search'), box), hits, this.note), list, h('footer', {}, this.go, h('p', { class: 'note' }, 'The road shape, slope and scenery come from maps, terrain surveys and aerial photos. It is a physics model, so don’t use it to judge a safe speed on a real road.'))), this.holder);
   }
   open(at?: [number, number]) {
+    this.cards.refresh();
     this.el.hidden = false; this.shown = ''; this.tip.hidden = true; if (this.map) { this.map.resize(); (this.map.getSource('turn') as maplibregl.GeoJSONSource | undefined)?.setData(line([])); if (at) this.map.jumpTo({ center: [at[1], at[0]] }); return; }
     const m = (this.map = new maplibregl.Map({ container: this.holder, style: 'https://tiles.openfreemap.org/styles/liberty', center: at ? [at[1], at[0]] : [9.6, 46.75], zoom: at ? 15 : 7.1, maxPitch: 0, dragRotate: false, attributionControl: { compact: false } })); m.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     m.on('load', () => { try { m.addSource('relief', { type: 'raster-dem', tiles: [`${location.origin}/geo/tile/dem/{z}/{x}/{y}`], tileSize: 512, encoding: 'terrarium', maxzoom: 12 }); const first = m.getStyle().layers.find((l) => l.type === 'line')?.id; m.addLayer({ id: 'relief', type: 'hillshade', source: 'relief', paint: { 'hillshade-exaggeration': 0.42, 'hillshade-shadow-color': '#4a4438' } }, first); } catch { /* relief is a nicety */ } });
@@ -49,8 +54,9 @@ export class Picker {
     if (f.far) { this.select(f.lat, f.lon, 'Nearest turn', hint); this.say(`That part is straight. The nearest turn is marked: ${describe(f.t)}.`); return; }
     this.mark?.remove(); this.mark = null; this.choose(f.lat, f.lon, hint);
   }
-  select(lat: number, lon: number, name: string, hint?: Hint) { this.at = [lat, lon]; this.hint = hint; this.go.disabled = false; this.say(name); this.rows.forEach((b, i) => b.setAttribute('aria-current', String(PASSES[i].name === name))); if (!this.map) return; this.mark ??= new maplibregl.Marker({ color: '#e07f1f' }).setLngLat([lon, lat]).addTo(this.map); this.mark.setLngLat([lon, lat]); }
-  say(t: string, bad = false) { this.note.textContent = t; this.note.classList.toggle('bad', bad); }
+  select(lat: number, lon: number, name: string, hint?: Hint) { this.at = [lat, lon]; this.hint = hint; this.go.disabled = false; this.say(name, false, false); const b = this.cards.mark({ lat, lon, hint }); if (!this.map) return; drawChosen(this.map, b); this.mark ??= new maplibregl.Marker({ color: '#e07f1f' }).setLngLat([lon, lat]).addTo(this.map); this.mark.setLngLat([lon, lat]); }
+  /** On a phone the line can be scrolled out of sight; `show` brings it back. */
+  say(t: string, bad = false, show = true) { this.note.textContent = t; this.note.classList.toggle('bad', bad); if (show) this.note.scrollIntoView({ block: 'nearest' }); }
   close() { this.el.hidden = true; }
 }
 const line = (c: [number, number][]) => ({ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: c } });

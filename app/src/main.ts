@@ -2,8 +2,11 @@ import '@fontsource/barlow/latin-400.css'; import '@fontsource/barlow/latin-ext-
 import * as THREE from 'three/webgpu';
 import { h, icon, segmented } from './app/dom';
 import { Panel, type Change } from './app/panel';
+import { Building } from './app/building';
 import { Picker } from './app/picker';
+import { recent } from './app/recent';
 import { Telemetry, toRun } from './app/telemetry';
+import { told } from './app/told';
 import { MATERIALS, defaults, type Conditions } from './physics/conditions';
 import { Cameras, type CamMode, type Fall } from './render/cameras';
 import { Effects } from './render/effects';
@@ -31,17 +34,20 @@ const cam = segmented<CamMode>('Camera', [['chase', 'Behind'], ['rider', 'Helmet
 const hint = h('p', { class: 'hint', hidden: true }), dock = h('div', { class: 'dock' }, h('div', { class: 'line' }, h('button', { type: 'button', class: 'round', 'aria-label': 'Start again', title: 'Start again (R)', onclick: () => begin() }, icon('restart')), playB, time, clock, rates.el), h('div', { class: 'line' }, h('label', {}, 'View', cam.el), h('label', {}, 'Rider', who.el), h('button', { type: 'button', class: 'quiet round', title: 'Hide the side panels (H)', 'aria-label': 'Hide the side panels', onclick: () => panels() }, icon('panels'))));
 const loadT = h('p', { 'aria-live': 'polite' }), loadB = h('i'), loading = h('div', { class: 'loading', hidden: true }, h('div', {}, h('div', { class: 'brand' }, h('i', { class: 'post' }), 'Building the bend'), loadT, h('div', { class: 'bar' }, loadB))), credit = h('p', { class: 'credit' }), stage = h('main', { class: 'stage' }, canvas, hud, hint, dock, credit);
 const panel = new Panel(c, (w) => changed(w), { map: () => toMap(), flip: () => { flip = !flip; tele.forget(); build(); begin(); }, paint: (x) => { rig.colour(x); shards.paint.set(x); } }), tele = new Telemetry((t) => { if (live) return; playing = false; seek(t); icons(); }), picker = new Picker((la, lo, hint) => open(la, lo, hint)), ride = h('div', { class: 'ride', hidden: true }, panel.el, stage, tele.el); document.body.append(ride, picker.el, loading);
+const building = new Building(loading, loadT, loadB);
 
 const boot = () => (booted ??= (async () => { await view.init(); await rig.load(applyConditions(c)); rig.colour('#a3130f'); shards.paint.set('#a3130f'); view.root.add(rig.group, path.mesh, oldPath.mesh, scars.mesh, shards.mesh); view.scene.add(fx.mesh, rain.mesh); })());
 const icons = () => { playB.replaceChildren(icon(playing ? 'pause' : 'play')); playB.setAttribute('aria-label', playing ? 'Pause' : 'Play'); playB.disabled = live; time.disabled = live; }, setCam = (v: CamMode) => { cam.set(v); lines(v !== 'chase' && v !== 'rider'); if (cams) { cams.mode = v; cams.yaw = 0; cams.cut(); } }, panels = () => { ride.classList.toggle('bare'); fit(); };
 const fit = () => { const b = stage.getBoundingClientRect(); if (b.width > 10) view.size(Math.round(b.width), Math.round(b.height), dpr); }; let dpr = Math.min(devicePixelRatio, 1.5); new ResizeObserver(() => booted && place && fit()).observe(stage);
 
 async function open(la: number, lo: number, hint?: Hint) {
-  if (busy) return; busy = true; loading.hidden = false; const say = (t: string, f: number) => { loadT.textContent = t; loadB.style.transform = `scaleX(${f})`; }; say('Starting the graphics', 0.02);
+  if (busy) return; busy = true;
+  const say = building.start(la, lo, hint);
   try {
     const [p] = await Promise.all([loadPlace(la, lo, say, hint), boot()]); place = p; flip = false; c.surface = p.surface; c.traffic = p.traffic; c.patches = []; tele.forget(); ride.hidden = false; picker.close(); fit(); build(); await view.build(p, worldC(), say); cams = new Cameras(view.cam, (x, y) => view.ground.height(x, y)); cams.inside = walls(p); cams.mode = cam.el.querySelector<HTMLElement>('[aria-checked=true]')!.dataset.v as CamMode;
     credit.textContent = p.credit.join(' · '); history.replaceState(null, '', `#${la.toFixed(5)},${lo.toFixed(5)}${hint ? `,${Math.round(hint.from * 57.2958)},${Math.round(hint.to * 57.2958)}` : ''}`); build(); begin(); canvas.focus();
-  } catch (e) { console.error(e); picker.open(); picker.say(/\.$/.test((e as Error).message) ? (e as Error).message : 'That bend could not be built. Try another one.', true); ride.hidden = true; place = null; } finally { busy = false; loading.hidden = true; }
+    recent.add(p, la, lo, hint);
+  } catch (e) { console.error(e); picker.open(); picker.say(told(e), true); ride.hidden = true; place = null; } finally { busy = false; loading.hidden = true; }
 }
 function toMap() { ride.hidden = true; playing = false; live = false; picker.open(place ? [place.frame.lat, place.frame.lon] : undefined); history.replaceState(null, '', '#'); }
 
@@ -110,6 +116,7 @@ function frame(now: number) {
   const raw = (now - last) / 1000, dt = Math.min(0.06, raw); last = now; if (ride.hidden || !place || busy || !sim) return;
   if (playing) { if (live) { read(dt); if (!sim.finished || T < doneAt()) { sim.advance(dt * rate); T = Math.max(0, sim.time - 1 / 60); time.max = String(end()); } else { live = false; playing = false; path.set(sim.samples, view.ground.surface, sim.road); icons(); report(); } if ((rep += dt) > 0.25) { rep = 0; report(); } } else { T += dt * rate; if (T >= end()) { T = end(); playing = false; icons(); } } }
   show(dt); view.render();
+  recent.pass(canvas, rig.at);
   // trade sharpness for smoothness when the machine cannot keep up
   if (raw < 0.12 && !document.hidden) { slow.push(raw); if (slow.length === 50) { slow.sort((x, y) => x - y); const m = slow[25]; slow = []; if (now > lid.until) lid.at = 2; const nx = m > 0.0215 ? Math.max(0.75, dpr * 0.86) : m < 0.0175 ? Math.min(devicePixelRatio, lid.at, dpr * 1.08) : dpr; if (nx < dpr - 0.03) { lid.at = dpr * 0.95; lid.until = now + (lid.wait = Math.min(240000, lid.wait * 2)); } if (Math.abs(nx - dpr) > 0.03) { dpr = nx; fit(); } } }
 }
