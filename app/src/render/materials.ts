@@ -5,7 +5,7 @@ import { scan, stack, type Scan, type ScanStack } from './assets';
 import * as tex from './textures';
 
 /** Values the conditions editor changes while the scene is running. */
-export const U = { water: uniform(0), wet: uniform(0), wind: uniform(new THREE.Vector2()), rain: uniform(0), patches: uniformArray(Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, -1, -1)), 'vec4'), kinds: uniformArray([0, 0, 0, 0, 0, 0], 'float'), tone: uniform(new THREE.Color(0.12, 0.12, 0.12)) };
+export const U = { water: uniform(0), wet: uniform(0), wind: uniform(new THREE.Vector2()), rain: uniform(0), patches: uniformArray(Array.from({ length: 6 }, () => new THREE.Vector4(0, 0, -1, -1)), 'vec4'), kinds: uniformArray([0, 0, 0, 0, 0, 0], 'float'), tone: uniform(new THREE.Color(0.12, 0.12, 0.12)), /** Towards the sun, in world axes */ sun: uniform(new THREE.Vector3(0, 1, 0)) };
 export type Lib = Awaited<ReturnType<typeof makeLib>>;
 export async function makeLib() { const [asphalt, cracked, setts, ground] = await Promise.all([scan('asphalt'), scan('cracked'), scan('setts'), stack(['turf', 'meadow', 'gravel', 'litter', 'rock'])]); return { asphalt, cracked, setts, ground, concrete: tex.concrete(), clouds: tex.clouds() }; }
 
@@ -23,7 +23,7 @@ export function groundMaterial(lib: Lib, photo: THREE.Texture, o: { detail: bool
   // what covers the ground here: green in the photo, under trees, or too steep for soil
   const veg = smoothstep(-0.012, 0.012, c0.g.sub(max(c0.r, c0.b)).add(c2.a.sub(0.5).mul(0.02))), wood = o.mask ? smoothstep(0.25, 0.75, texture(o.mask, uv()).r.add(c2.r.sub(0.5).mul(0.5))) : float(0), steep = smoothstep(0.7, 0.5, normalWorldGeometry.y.add(c2.g.sub(0.5).mul(0.16))), pick = smoothstep(0.38, 0.62, cl.r);
   m.colorNode = Fn(() => {
-    const c = max(c0, vec3(0.012, 0.014, 0.008)).toVar(), lum = dot(c, CHROMA).toVar(); c.assign(mix(c, vec3(lum), 0.08));
+    const c = max(c0, vec3(0.012, 0.014, 0.008)).toVar(), lum = dot(c, CHROMA).toVar(); /* the photo burns out on pale stone, which no dry ground is */ const calm = float(1).div(max(lum.sub(0.2), 0).mul(2.6).add(1)); c.mulAssign(calm); lum.mulAssign(calm); c.assign(mix(c, vec3(lum), 0.08));
     const green = mix(turf.tint(p), mead.tint(p), pick).mul(mix(vec3(1), mead.tint(q, 4.7), 0.45)), bare = grav.tint(p).mul(mix(vec3(1), grav.tint(q, 5.9), 0.4)), k = mix(bare, green, veg);
     const hue = mix(vec3(1), mix(vec3(1.06, 1, 0.9), vec3(0.95, 1.04, 0.86), cl.a), veg.mul(0.6)); c.assign(c.mul(k).mul(hue).mul(cl.g.mul(0.35).add(0.825)));
     // a photo from above shows the crowns, not the floor beneath them

@@ -19,6 +19,7 @@ export class Atmosphere {
     this.sky.scale.setScalar(38000); this.envSky.scale.setScalar(9000); this.envSky.showSunDisc.value = 0; this.sky.cloudElevation.value = 0.6; scene.add(this.sky, this.sun, this.sun.target);
     const d = positionView.length(), v = normalize(positionWorld.sub(cameraPosition)), low = smoothstep(260, -40, positionWorld.y).mul(0.6).add(0.4); const f = float(1).sub(exp(d.mul(this.dens).mul(low).negate())); (scene as any).fogNode = (fog as any)(mix(this.haze, this.glow, pow(max(dot(v, this.sunU), 0), 6).mul(0.55)), f);
   }
+  /** How much of the view a metre of air takes away */ get murk() { return this.dens.value; }
   /** Colour of the sky just above the horizon */ get horizon() { return this.haze.value; }
   private turn = 0;
   private async look(dir: THREE.Vector3, fov: number): Promise<THREE.Color> {
