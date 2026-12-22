@@ -3,7 +3,7 @@ import { L } from '../src/physics/bike';
 import { Cameras, type CamMode, type Fall } from '../src/render/cameras';
 import { Rig } from '../src/render/rig';
 import { Sight } from '../src/render/sight';
-import { applyConditions, type Simulation } from '../src/sim';
+import { applyConditions, type Sample, type Simulation } from '../src/sim';
 import { RoadSurface } from '../src/world/surface';
 import { defaults } from '../src/physics/conditions';
 import type { Scene } from './scenes';
@@ -16,15 +16,16 @@ export interface Seen { /** Share of the ride with at least half of the bike and
 export interface Look { t: number; from: string; share: number; tall: number; eye: THREE.Vector3; dir: THREE.Vector3; fov: number }
 
 /** Plays a recorded ride through one of the views and measures, picture by picture, how much of the bike it shows. */
-export function watch(q: Scene, s: Simulation, view: CamMode, o: { aspect?: number; calm?: boolean; rate?: number; Cams?: typeof Cameras; each?: (l: Look) => void } = {}): Seen {
+export function watch(q: Scene, s: Simulation, view: CamMode, o: { aspect?: number; calm?: boolean; rate?: number; /** As while someone is still riding: the cameras only know what has happened so far */ live?: boolean; Cams?: typeof Cameras; each?: (l: Look) => void } = {}): Seen {
   const cam = new THREE.PerspectiveCamera(52, o.aspect ?? 1.6, 0.12, 42000), rig = new Rig(), c = { ...defaults(), surface: q.surface }, surf = new RoadSurface(s.road, q.base, c), ground = (x: number, y: number) => surf.height(x, y), sight = new Sight(ground, q.trees, q.inside, s.solids); rig.setup(applyConditions(c));
   const cams = new (o.Cams ?? Cameras)(cam, ground); cams.inside = q.inside; cams.mode = view; cams.place(s.road, s.corner.start, s.corner.end, q.trees); const sm = s.samples, end = sm.at(-1)!.t, dt = 1 / 30, rate = o.rate ?? 1, out: Seen = { ride: 0, bend: 0, crash: 0, gap: 0, cuts: 0, bad: 0, parts: Object.fromEntries(Object.keys(COCKPIT).map((k) => [k, 0])), log: [] };
-  let i = 0, n = 0, nb = 0, nc = 0, lost = 0, look = 0; const v = new THREE.Vector3(), was = new THREE.Vector3(), eye = new THREE.Vector3(), inFrame = (p: ArrayLike<number>, low = -0.98) => { v.set(p[0], p[2], -p[1]).project(cam); return v.z < 1 && Math.abs(v.x) < 0.98 && v.y > low && v.y < 0.98; };
+  const past: Sample[] = []; let i = 0, n = 0, nb = 0, nc = 0, lost = 0, look = 0; const v = new THREE.Vector3(), was = new THREE.Vector3(), eye = new THREE.Vector3(), inFrame = (p: ArrayLike<number>, low = -0.98) => { v.set(p[0], p[2], -p[1]).project(cam); return v.z < 1 && Math.abs(v.x) < 0.98 && v.y > low && v.y < 0.98; };
   for (let T = 0, k = 0; T <= end; T += dt * rate, k++) {
     while (i < sm.length - 2 && sm[i + 1].t <= T) i++; const a = sm[i], b = sm[i + 1], h = b.t - a.t || 1, r = s.road;
     const ahead = Math.max(1, Math.min(r.n - 2, Math.round((a.s + 6 + a.v * 1.1) / r.ds))), P = a.pose, yaw = Math.atan2(2 * (P[3] * P[6] + P[4] * P[5]), 1 - 2 * (P[5] * P[5] + P[6] * P[6])), to = Math.atan2(r.y[ahead] - P[1], r.x[ahead] - P[0]), dl = Math.max(-0.75, Math.min(0.75, Math.atan2(Math.sin(to - yaw), Math.cos(to - yaw)))); look += (dl - look) * (k ? 1 - Math.exp(-dt * 5) : 1);
     rig.set(P, a.body, look, 0, 0, a.bits); const fall: Fall | null = P[15] ? { t: T, vx: (b.pose[0] - P[0]) / h, vy: (b.pose[1] - P[1]) / h, shake: 0, rider: a.body ? { x: a.body[0], y: a.body[1], z: a.body[2] } : null } : null;
-    (cams as any).film?.(s, T, false, !!o.calm); was.copy(eye); cams.update(rig, a.v, dt, fall); cam.updateMatrixWorld(); eye.copy(cam.position); if (k % 3 && !(k && was.distanceTo(eye) > 3)) continue;
+    if (o.live) while (past.length <= i) past.push(sm[past.length]);
+    (cams as any).film?.(o.live ? { ...s, samples: past, road: s.road, corner: s.corner, solids: s.solids, crashAt: P[15] ? s.crashAt : -1 } : s, T, !!o.live, !!o.calm); was.copy(eye); cams.update(rig, a.v, dt, fall); cam.updateMatrixWorld(); eye.copy(cam.position); if (k % 3 && !(k && was.distanceTo(eye) > 3)) continue;
     const e = [eye.x, -eye.z, eye.y], pts: ArrayLike<number>[] = [...BIKE.map((p) => rig.k.point(L.main, p)), ...BODY.map((j) => Array.from(rig.joints.slice(j * 3, j * 3 + 3)))]; const see = (l: ArrayLike<number>[]) => l.reduce((v, p) => v + (inFrame(p) ? sight.clear(e, p) : 0), 0) / l.length; let share = see(pts); if (P[15]) share = Math.max(share, see(pts.slice(0, 5)), see(pts.slice(5))); // once they are apart, the bike or the rider will do
     const top = pts[6], low = [top[0], top[1], ground(top[0], top[1])], y1 = v.set(top[0], top[2], -top[1]).project(cam).y, y0 = v.set(low[0], low[2], -low[1]).project(cam).y, tall = Math.abs(y1 - y0) / 2, cut = k > 0 && was.distanceTo(eye) > 3;
     const from = (cams as any).showing ?? view; if (view === 'rider' || from === 'helmet') { let all = 0; for (const [name, l] of Object.entries(COCKPIT)) { const f = l.filter(([link, p]) => inFrame(rig.k.point(link, p), -0.72)).length / l.length; out.parts[name] += f; all += f; } share = all / 4; }

@@ -47,7 +47,7 @@ export function tripods(r: RoadPath, start: number, end: number, s: Sight): Cove
   spots = [...keep]; for (const p of spots) rate(p, 1, BODY); spots.sort((a, b) => b.sum - a.sum);
 
   const best = choose(spots, road.map((q) => q.w), 0.055 * total, total * 0.5);
-  const legs: Leg[] = []; best.way.forEach((k, j) => { const i = road[j].i, l = legs.at(-1), at = best.use[k].at; if (l && l.at === at) l.to = i + step; else legs.push({ from: i, to: i + step, at }); }); legs[0].from = -1; legs[legs.length - 1].to = r.n + 1;
+  const legs: Leg[] = []; best.way.forEach((k, j) => { const i = road[j].i, l = legs.at(-1), at = best.use[k].at; if (l && (l.at === at || best.use[k].row[j] < 0.25)) l.to = i + step; else legs.push({ from: i, to: i + step, at }); }); legs[0].from = -1; legs[legs.length - 1].to = r.n + 1;
   // a choice of places that look different, for the replay
   const pods = best.use.map((p) => p.at); for (const p of spots) if (pods.length < 9 && pods.every((q) => Math.hypot(q[0] - p.at[0], q[1] - p.at[1]) > 14)) pods.push(p.at); return { legs, pods };
 }
