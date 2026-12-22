@@ -69,8 +69,8 @@ function patch(t: string): Patch | null {
   const v = t.split(','), material = oneOf<Material>(v[0], MATERIALS), s = number(v[1], -3000, 3000, 1), d = number(v[2], -4, 4, 1), length = number(v[3], 0.5, 20, 1), width = number(v[4], 0.3, 6, 1);
   return material && s !== undefined && d !== undefined && length !== undefined && width !== undefined ? { s, d, length, width, material } : null;
 }
-/** The conditions a link asks for on this road. */
-export const linkedConditions = (l: Linked, map: FromMap): Conditions => ({ ...defaults(), ...map, ...l.c });
+/** The conditions a link asks for on this road. Takes just these two from `map`, which may be a whole place: conditions go to the worker, and most of a place cannot. */
+export const linkedConditions = (l: Linked, { surface, traffic }: FromMap): Conditions => ({ ...defaults(), surface, traffic, ...l.c });
 
 /** Keeps the address in step with the settings, so a reload or a copied address brings them back. `link` answers null while there is no ride. */
 export function keepAddress(link: () => string | null): () => void {

@@ -15,7 +15,7 @@ export class Rides {
   constructor(make: () => Worker = () => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' })) {
     this.worker = make();
     this.worker.onmessage = (e: MessageEvent<FromWorker>) => { const { id, ride, error } = e.data, q = this.open.get(id); if (!q) return; this.open.delete(id); if (error) q.fail(new Error(error)); else q.done(ride); };
-    this.worker.onerror = (e) => { const all = [...this.open.values()]; this.open.clear(); for (const q of all) q.fail(new Error(e.message || 'The ride could not be worked out.')); };
+    this.worker.onerror = (e) => { const all = [...this.open.values()]; this.open.clear(); for (const q of all) q.fail(new Error(e.message || 'ride not worked out')); };
   }
   private tell(m: ToWorker) { this.worker.postMessage(m); }
   /** Which road, in which direction, on which ground. Anything still under way for the old one is dropped. */

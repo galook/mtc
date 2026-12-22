@@ -20,7 +20,7 @@ let used: Map<string, number> | null = null, day = '';
 export const publicRules = () => { used = new Map(); };
 function count(host: string) { const most = DAILY[host]; if (!used || most === undefined) return; const d = new Date().toISOString().slice(0, 10); if (d !== day) { day = d; used.clear(); } const n = used.get(host) ?? 0; if (n >= most) throw new Error(most ? `${host} had enough requests from here today.` : `${host} is not for public addresses.`); used.set(host, n + 1); }
 
-export function listed(url: string | URL): URL { const u = new URL(url); if (u.protocol !== 'https:' || !HOSTS.has(u.hostname) || u.port || u.username) throw new Error('That address is not on the list.'); return u; }
+export function listed(url: string | URL): URL { const u = new URL(url); if (u.protocol !== 'https:' || !HOSTS.has(u.hostname) || u.port || u.username) throw new Error('address not on the list'); return u; }
 
 /** At most this many requests to one host at the same time; the rest wait, and the time limit starts when it is their turn. */
 const TOGETHER = 24, busy = new Map<string, { n: number; queue: (() => void)[] }>();

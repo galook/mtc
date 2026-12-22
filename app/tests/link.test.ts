@@ -26,6 +26,7 @@ describe('links out and back', () => {
     // asphalt is the usual default, but not on this road, so it has to be in the link
     expect(round(ride({}, { surface: 'sma' }, cobbles), cobbles).c.surface).toBe('sma');
   });
+  it('takes nothing but the conditions from a place, so that they can be sent to the worker', () => { const place = { ...MAP, name: 'Furka Pass', dem: { height: () => 0 } }, c = linkedConditions(readLink('#46.56275,8.36859&rain=0.8')!, place); expect(Object.keys(c).sort()).toEqual(Object.keys(defaults()).sort()); expect(() => structuredClone(c)).not.toThrow(); });
   it('waits for a new patch to get its place', () => { expect(writeLink(ride({}, { patches: [{ s: NaN, d: 0, length: 3, width: 1, material: 'oil' }] }), MAP)).toBe('46.56275,8.36859'); });
 });
 
