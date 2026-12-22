@@ -1,6 +1,6 @@
-import type { Line } from '../physics/autopilot';
+import { planLine, type Line } from '../physics/autopilot';
 import type { Conditions } from '../physics/conditions';
-import type { Outcome, Sample } from '../sim';
+import type { Outcome, Sample, Simulation } from '../sim';
 
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 export type Act = 'throttle' | 'hold' | 'brake' | 'ease';
@@ -41,6 +41,15 @@ const at = (V: ArrayLike<number>, i: number) => { const a = clamp(Math.floor(i),
 export function brakePoint(l: Pick<Line, 'v'>, z: Zone, v: number, ds: number): number {
   if (v >= z.v0) return z.from - (v * v - z.v0 * z.v0) / (2 * z.dec * ds);
   let i = z.from; while (i < z.at && l.v[i + 1] > v) i++; return i;
+}
+
+/**
+ * The plan of a rider who picks the speed for the conditions, from where and as fast as this ride sets off. It differs
+ * from `S.line` only when the user has set a speed for the bend, which is for the computer to try and no advice to a player.
+ */
+export function ownPlan(S: Pick<Simulation, 'c' | 'line' | 'road' | 'corner' | 'startIndex'>): Line {
+  if (!S.c.cornerSpeed) return S.line; const l = planLine(S.road, { ...S.c, cornerSpeed: 0 }, S.corner), v0 = S.line.v[S.startIndex];
+  for (let i = S.startIndex; i < l.n; i++) { const m = Math.sqrt(v0 * v0 + 2 * 2.4 * (i - S.startIndex) * S.road.ds); if (m >= l.v[i]) break; l.v[i] = m; } return l;
 }
 
 /** Turns the plan into one instruction at a time. Holds on to an instruction until it is done, so it can be followed by a person. */

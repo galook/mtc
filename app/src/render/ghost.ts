@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { abs, dot, float, normalView, positionViewDirection, uniform } from 'three/tsl';
+import { ownPlan } from '../app/cues';
 import { Simulation } from '../sim';
 import type { BikeParams } from '../physics/params';
 import { overlay } from './overlay';
@@ -12,8 +13,8 @@ export interface Moment { t: number; s: number; pose: ArrayLike<number> }
 export class Shadow {
   sim: Simulation; done = false; private tail = 0;
   constructor(of: Simulation) {
-    // the speed set for the computer's own rides is not the rider's choice, so it is left out
-    this.sim = new Simulation(of.road, of.surface.ground, { ...of.c, cornerSpeed: 0 }, of.corner.apex); this.sim.corner = of.corner; Object.assign(this.sim, { extent: (of as { extent?: string }).extent }); /* how much of the road is ridden, where that can be chosen */ this.sim.solids = of.solids; this.sim.mode = 'auto'; this.sim.reset();
+    // sets off exactly like the player, but keeps to the rider's own choice of speed even when one is set for the bend
+    this.sim = new Simulation(of.road, of.surface.ground, { ...of.c }, of.corner.apex); this.sim.corner = of.corner; Object.assign(this.sim, { extent: (of as { extent?: string }).extent }); /* how much of the road is ridden, where that can be chosen */ this.sim.solids = of.solids; this.sim.mode = 'auto'; this.sim.reset(); this.sim.line.v.set(ownPlan(this.sim).v);
   }
   get track(): Moment[] { return this.sim.samples; }
   get fell() { return this.sim.down; }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { advise, Best, brakePoint, rideKey, timeAt, zonesOf } from '../src/app/cues';
+import { advise, Best, brakePoint, ownPlan, rideKey, timeAt, zonesOf } from '../src/app/cues';
 import { defaults } from '../src/physics/conditions';
+import { Shadow } from '../src/render/ghost';
 import { follow } from './follow';
 import { ROADS, sim } from './roads';
 const told = (r: ReturnType<typeof follow>) => advise({ samples: r.s.samples, asked: r.asked, line: r.s.line, zones: r.cues.zones, ds: r.s.road.ds, outcome: r.s.outcome, cause: r.s.cause });
@@ -10,6 +11,11 @@ describe('cues for a player', () => {
     for (const i of [0, 9, 15]) { const d = sim(i, false), w = sim(i, false, { water: 0.8, airT: 7, tyreT: 18 }), at = d.startIndex, slowest = (l: typeof d.line) => zonesOf(l, at, 1).filter((z) => z.at <= d.corner.end).sort((p, q) => p.v - q.v)[0], a = slowest(d.line), b = slowest(w.line); expect(b.v, ROADS[i].name).toBeLessThan(a.v); const far = (l: typeof d.line, z: typeof a) => z.at - brakePoint(l, z, 16, 1); expect(far(w.line, b), ROADS[i].name).toBeGreaterThan(far(d.line, a)); }
   });
   it('a faster bike has to brake sooner, a slower one later', () => { const s = sim(0, false), z = zonesOf(s.line, s.startIndex, 1)[0]; expect(brakePoint(s.line, z, z.v0, 1)).toBeCloseTo(z.from, 0); expect(brakePoint(s.line, z, z.v0 + 3, 1)).toBeLessThan(z.from - 5); expect(brakePoint(s.line, z, z.v0 - 6, 1)).toBeGreaterThan(z.from + 5); });
+});
+
+describe('with a speed set for the bend', () => {
+  it('a player still hears the speed the bend needs, not the one that was set', () => { const free = sim(0, false), set = sim(0, false, { cornerSpeed: 75 }), need = (s: typeof free) => Math.min(...zonesOf(ownPlan(s), s.startIndex, 1).filter((z) => z.at <= s.corner.end).map((z) => z.v)); expect(ownPlan(free)).toBe(free.line); expect(need(set)).toBeCloseTo(need(free), 1); expect(set.line.v[set.corner.apex] * 3.6).toBeCloseTo(75, 0); });
+  it('the ghost sets off beside the player', () => { for (const [i, back, v] of [[0, false, 75], [19, false, 15], [19, true, 15]] as const) { const s = sim(i, back, { cornerSpeed: v }), g = new Shadow(s); expect(g.sim.startIndex, ROADS[i].name).toBe(s.startIndex); expect(g.sim.bike.speed).toBeCloseTo(s.bike.speed, 6); expect(Array.from(g.sim.bike.pos)).toEqual(Array.from(s.bike.pos)); g.ride(1e9, 1e9); expect(g.sim.outcome, ROADS[i].name).toBe('made it'); } }, 60000);
 });
 
 describe('what to change after a ride', () => {
