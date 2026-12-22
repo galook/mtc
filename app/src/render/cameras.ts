@@ -69,7 +69,7 @@ export class Cameras {
   /** Which way to look from `e` to have both places in the picture, and how wide the lens has to be for it (tangent of half its angle). */
   private fit(e: P3, a: P3, b: P3): { look: THREE.Vector3; need: number } {
     const A = new THREE.Vector3(a[0] - e[0], a[1] - e[1], a[2] - e[2]), B = new THREE.Vector3(b[0] - e[0], b[1] - e[1], b[2] - e[2]), la = Math.max(1, A.length()), lb = Math.max(1, B.length()), look = A.clone().divideScalar(la).add(B.clone().divideScalar(lb)); if (look.length() < 0.3) return { look, need: 9 }; look.normalize();
-    const side = new THREE.Vector3(look.y, -look.x, 0).normalize(), up = side.clone().cross(look); let need = 0; for (const [v, l] of [[A, la], [B, lb]] as const) { const f = Math.max(0.05, v.dot(look)); need = Math.max(need, (Math.abs(v.dot(side)) / f + 0.7 / l) / this.cam.aspect, Math.abs(v.dot(up)) / f + 0.7 / l); } return { look, need: need / 0.8 };
+    const side = new THREE.Vector3(look.y, -look.x, 0).normalize(), up = side.clone().cross(look); let need = 0; for (const [v, l] of [[A, la], [B, lb]] as const) { const f = Math.max(0.05, v.dot(look)); need = Math.max(need, (Math.abs(v.dot(side)) / f + 0.7 / l) / this.cam.aspect, Math.abs(v.dot(up)) / f + 0.7 / l); } return { look, need: need / 0.68 };
   }
 
   update(rig: Rig, speed: number, dt: number, fall: Fall | null = null) {
