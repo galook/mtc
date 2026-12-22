@@ -3,12 +3,12 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
+import { reach } from './reach.ts';
 
 /**
  * Small caching proxy for the open map services the app reads. Only the hosts listed here
- * can be reached, every reply is kept on disk, and requests carry a generic client name.
+ * can be reached (reach.ts holds the list), every reply is kept on disk, and requests carry a generic client name.
  */
-const UA = 'turn-sim/0.1';
 type Tile = (z: string, x: string, y: string) => string;
 export const TILES: Record<string, Tile> = {
   dem: (z, x, y) => `https://tiles.mapterhorn.com/${z}/${x}/${y}.webp`,
@@ -31,7 +31,8 @@ const vecUrl = (get: (u: string) => Promise<{ body: Buffer }>, file: string) => 
   } return vec.url;
 };
 
-export function geo(cacheDir = join(process.cwd(), '.cache')): Plugin {
+export function geo(cacheDir?: string): Plugin { const handle = geoHandler(cacheDir); return { name: 'geo', configureServer(s) { s.middlewares.use(handle); }, configurePreviewServer(s) { s.middlewares.use(handle); } }; }
+export function geoHandler(cacheDir = join(process.cwd(), '.cache')) {
   const inflight = new Map<string, Promise<{ body: Buffer; type: string; status: number }>>();
   const cached = (key: string, load: () => Promise<{ body: Buffer; type: string; status: number }>) => {
     const h = createHash('sha1').update(key).digest('hex'), dir = join(cacheDir, h.slice(0, 2)), f = join(dir, h);
@@ -47,7 +48,7 @@ export function geo(cacheDir = join(process.cwd(), '.cache')): Plugin {
     }
     return p;
   };
-  const get = async (url: string, ms: number, init: RequestInit = {}) => { const r = await fetch(url, { ...init, headers: { 'User-Agent': UA, ...(init.headers as object) }, signal: AbortSignal.timeout(ms) }); return { body: Buffer.from(await r.arrayBuffer()), type: r.headers.get('content-type') ?? 'application/octet-stream', status: r.status }; };
+  const get = async (url: string, ms: number, init: RequestInit = {}) => { const r = await reach(url, ms, init); return { body: Buffer.from(await r.arrayBuffer()), type: r.headers.get('content-type') ?? 'application/octet-stream', status: r.status }; };
   /** Mirrors answer 200 with an HTML error page when overloaded, so check that it really is map data. */
   const osmJson = (b: Buffer) => { const j = JSON.parse(b.toString()); if (!Array.isArray(j.elements) || !j.elements.length) throw new Error('There is no road data for this spot. Try another one.'); return b; };
   /** Services that failed a moment ago are left alone for a while. */
@@ -77,5 +78,5 @@ export function geo(cacheDir = join(process.cwd(), '.cache')): Plugin {
       res.statusCode = 404; res.end();
     } catch (e) { res.statusCode = 502; res.end(String((e as Error).message ?? e)); }
   };
-  return { name: 'geo', configureServer(s) { s.middlewares.use(handle); }, configurePreviewServer(s) { s.middlewares.use(handle); } };
+  return handle;
 }

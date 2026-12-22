@@ -128,7 +128,9 @@ export class Wreck {
     if (this.solids) for (const s of this.solids.near(p[0], p[1], this.near)) { const o = inside(s, p[0], p[1], p[2], Math.min(b, c) + 0.02, p[0], p[1]); if (!o) continue; const vn = v[0] * o.nx + v[1] * o.ny; if (vn < 0) { v[0] -= o.nx * vn * 1.3; v[1] -= o.ny * vn * 1.3; } p[0] += o.nx * Math.min(0.02, o.pen); p[1] += o.ny * Math.min(0.02, o.pen); }
     for (let k = 0; k < 3; k++) p[k] += v[k] * dt; const [A, B, C, D] = q.q, x = w[0] * dt * 0.5, y = w[1] * dt * 0.5, z = w[2] * dt * 0.5; q.q = [A - x * B - y * C - z * D, B + x * A + y * D - z * C, C + y * A + z * B - x * D, D + z * A + x * C - y * B]; const u = 1 / Math.hypot(...q.q); for (let k = 0; k < 4; k++) q.q[k] *= u;
     if (q.touch) for (let k = 0; k < 3; k++) w[k] *= 1 - 3 * dt; // loose bits flex and rattle to rest instead of rocking for ever
-    q.still = q.touch && Math.hypot(...v) < 0.12 && Math.hypot(...w) < 0.9 ? q.still + dt : 0;
+    // Real parts are bent and catch on the ground when they are slow, where a straight box would roll on like a pencil. How far a part still turns counts by its size: a thin lever's spin moves next to nothing.
+    const l = turn([q.q[0], -q.q[1], -q.q[2], -q.q[3]], w), slow = v[0] * v[0] + v[1] * v[1] + v[2] * v[2] + (l[0] * l[0] * I[0] + l[1] * l[1] * I[1] + l[2] * l[2] * I[2]) / m; if (q.touch && slow < 0.25) for (let k = 0; k < 3; k++) { v[k] *= 1 - 10 * dt; w[k] *= 1 - 10 * dt; }
+    q.still = q.touch && slow < 0.0225 ? q.still + dt : 0;
   }
 
   /** Where every piece is now, for the recording. */

@@ -1,3 +1,5 @@
+import { detail } from '../quality';
+
 /** Map projection, tiles, elevation and OpenStreetMap parsing. Local frame: metres, x east, y north. */
 const R = 6378137, C = 2 * Math.PI * R;
 export class Frame {
@@ -64,6 +66,7 @@ export async function pickImagery(f: Frame) {
 export interface Ortho { canvas: OffscreenCanvas; half: number; res: number }
 /** Aerial photo of a square around the origin. */
 export async function ortho(f: Frame, src: string, max: number, half: number, target: number, limit = 4096): Promise<Ortho> {
+  if (half > 1000) limit = Math.min(limit, detail.photo); // far photos are only looked at; the near one also gives the road its width, so it keeps its detail
   let z = max; while (z > 3 && ((2 * half) / f.metresPerPx(z, 256) > limit || f.metresPerPx(z, 256) < target * 0.7)) z--;
   const a = f.px(-half, half, z, 256), b = f.px(half, -half, z, 256), w = Math.round(b[0] - a[0]), size = Math.min(limit, w), k = size / (b[0] - a[0]), canvas = new OffscreenCanvas(size, size), g = canvas.getContext('2d', { willReadFrequently: true })!; g.fillStyle = '#6b6f58'; g.fillRect(0, 0, size, size); g.imageSmoothingQuality = 'high';
   const jobs: (() => Promise<void>)[] = [];

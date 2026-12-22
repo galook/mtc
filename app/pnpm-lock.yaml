@@ -17,6 +17,9 @@ importers:
       '@mapbox/vector-tile':
         specifier: ^3.0.0
         version: 3.0.0
+      geotiff:
+        specifier: ^3.0.5
+        version: 3.0.5
       maplibre-gl:
         specifier: ^6.23.1
         version: 6.23.1
@@ -33,9 +36,6 @@ importers:
       '@types/three':
         specifier: ^0.188.0
         version: 0.188.0
-      geotiff:
-        specifier: ^3.0.5
-        version: 3.0.5
       ml-matrix:
         specifier: ^6.15.1
         version: 6.15.1

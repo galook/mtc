@@ -3,6 +3,7 @@ import type { Bike } from '../src/physics/bike';
 import { defaults, type Conditions } from '../src/physics/conditions';
 import { J, NJ, Ragdoll, REST } from '../src/ride/body';
 import { limit, stir, strain } from '../src/ride/joints';
+import { rideThrough } from '../src/ride/ride';
 import { Simulation } from '../src/sim';
 import { bend } from './bend';
 
@@ -46,6 +47,10 @@ describe('recording a fall', () => {
   it('does not wait for a part that bounces on down a mountainside', () => {
     const s = crash(40, 90, { cornerSpeed: 90 }), w = s.wreck!, far = (w as unknown as { bodies: { off: boolean; p: number[]; still: number }[] }).bodies.find((q) => q.off)!, by = [s.bike.pos, s.doll!.x]; expect(w.calm(by)).toBe(true);
     far.still = 0; far.p = [s.bike.pos[0] + 3, s.bike.pos[1], 0]; expect(w.calm(by)).toBe(false); far.p = [s.bike.pos[0] + 300, s.bike.pos[1], 0]; expect(w.calm(by)).toBe(true);
+  });
+  it('goes on as long for a ride worked out beside the page', () => {
+    const c = { ...defaults(), maxLean: 60, cornerSpeed: 119, surface: 'gravel' as const }, { road, at } = bend(80, 60), r = rideThrough(new Simulation(road, (x) => x * 0.02, c, at), { c, extent: 'bend' }); expect(r.down).toBe(true); expect(r.settledAt - r.crashAt).toBeGreaterThan(5); expect(r.samples.at(-1)!.v).toBeLessThan(0.2);
+    const s = new Simulation(road, (x) => x * 0.02, c, at); s.adopt(r); expect(s.settledAt).toBe(r.settledAt);
   });
   it('starts afresh with the next ride', () => { const s = crash(40, 90, { cornerSpeed: 90 }); expect(s.settledAt).toBeGreaterThan(0); s.reset(); expect(s.settledAt).toBe(-1); });
 });

@@ -1,9 +1,10 @@
-import { fromArrayBuffer, fromUrl, type GeoTIFFImage } from 'geotiff';
+import { fromArrayBuffer, type GeoTIFFImage } from 'geotiff';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { Plugin } from 'vite';
+import { reach, tiff as fromUrl } from './reach.ts';
 
 /**
  * Height of whatever stands on the ground, from national laser and photo surveys where they are
@@ -11,12 +12,12 @@ import type { Plugin } from 'vite';
  * around the point, north row first, in steps of 0.05 m. Where an infrared photo is open too, a
  * square of bytes follows that says how green each spot is: leaves reflect infrared, roofs and shadows do not.
  */
-const R = 6378137, UA = 'turn-sim/0.1', UNIT = 0.05, TALL = 330;
+const R = 6378137, UNIT = 0.05, TALL = 330;
 interface Want { lat: number; lon: number; half: number; n: number }
 type Grid = Float32Array;
 const merc = (lat: number, lon: number): [number, number] => [(lon * Math.PI * R) / 180, R * Math.asinh(Math.tan((lat * Math.PI) / 180))];
 const square = (w: Want) => { const [x, y] = merc(w.lat, w.lon), h = w.half / Math.cos((w.lat * Math.PI) / 180); return { x0: x - h, y0: y - h, x1: x + h, y1: y + h, step: (2 * h) / w.n }; };
-const get = async (url: string) => { const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status}`); return r; };
+const get = async (url: string) => { const r = await reach(url, 30000); if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status}`); return r; };
 /** These servers drop a connection now and then, so ask up to three times. */
 const patient = async <T>(f: () => Promise<T>): Promise<T> => { for (const wait of [400, 1500]) try { return await f(); } catch (e) { if (/no height data/.test(String((e as Error).message))) throw e; await new Promise((r) => setTimeout(r, wait)); } return f(); };
 /** Outside their country these services answer with gaps or with plain zeros. */
@@ -56,7 +57,7 @@ const latLon = (x: number, y: number): [number, number] => [(Math.atan(Math.sinh
 async function austria(w: Want): Promise<Grid> {
   const b = square(w), P = 50000, at = (x: number, y: number) => laea(...latLon(x, y)), c = [at(b.x0, b.y0), at(b.x0, b.y1), at(b.x1, b.y0), at(b.x1, b.y1)], X = c.map((v) => v[0]), Y = c.map((v) => v[1]), x0 = Math.min(...X) - 2, x1 = Math.max(...X) + 2, y0 = Math.min(...Y) - 2, y1 = Math.max(...Y) + 2;
   const model = async (k: string) => {
-    const got = new Map<string, (x: number, y: number) => number>(), jobs: Promise<void>[] = []; for (let N = Math.floor(y0 / P); N <= Math.floor(y1 / P); N++) for (let E = Math.floor(x0 / P); E <= Math.floor(x1 / P); E++) jobs.push((async () => { const url = `https://data.bev.gv.at/download/ALS/${k}/20250915/ALS_${k}_CRS3035RES50000mN${N * P}E${E * P}.tif`, h = await fetch(url, { method: 'HEAD', headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(20000) }); if (h.status === 404) return; if (!h.ok) throw new Error(`data.bev.gv.at answered ${h.status}`); const f = await part(await (await fromUrl(url)).getImage(), x0, y0, x1, y1); if (f) got.set(`${N}/${E}`, f); })());
+    const got = new Map<string, (x: number, y: number) => number>(), jobs: Promise<void>[] = []; for (let N = Math.floor(y0 / P); N <= Math.floor(y1 / P); N++) for (let E = Math.floor(x0 / P); E <= Math.floor(x1 / P); E++) jobs.push((async () => { const url = `https://data.bev.gv.at/download/ALS/${k}/20250915/ALS_${k}_CRS3035RES50000mN${N * P}E${E * P}.tif`, h = await reach(url, 20000, { method: 'HEAD' }); if (h.status === 404) return; if (!h.ok) throw new Error(`data.bev.gv.at answered ${h.status}`); const f = await part(await (await fromUrl(url)).getImage(), x0, y0, x1, y1); if (f) got.set(`${N}/${E}`, f); })());
     await Promise.all(jobs); if (!got.size) throw new Error('no height data here'); return (x: number, y: number) => got.get(`${Math.floor(y / P)}/${Math.floor(x / P)}`)?.(x, y) ?? NaN;
   };
   const [top, low] = await Promise.all([model('DSM'), model('DTM')]), g = new Float32Array(w.n * w.n);
@@ -127,16 +128,17 @@ export async function canopy(w: Want): Promise<{ id: string; credit: string; dat
   throw why ?? new Error('No tree heights for this spot.');
 }
 
-export function trees(cacheDir = join(process.cwd(), '.cache')): Plugin {
+export function trees(cacheDir?: string): Plugin { const handle = canopyHandler(cacheDir); return { name: 'canopy', configureServer(s) { s.middlewares.use(handle); }, configurePreviewServer(s) { s.middlewares.use(handle); } }; }
+export function canopyHandler(cacheDir = join(process.cwd(), '.cache')) {
   const busy = new Map<string, Promise<Buffer>>();
   const handle = async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const u = new URL(req.url ?? '/', 'http://x'); if (u.pathname !== '/canopy') return next();
     const v = ['lat', 'lon', 'half', 'n'].map((k) => Number(u.searchParams.get(k))); if (v.some((q) => !Number.isFinite(q)) || Math.abs(v[0]) > 80 || Math.abs(v[1]) > 180 || !(v[2] > 0 && v[2] <= 1600) || !(v[3] >= 16 && v[3] <= 2048)) { res.statusCode = 400; return res.end('bad request'); }
-    const w: Want = { lat: v[0], lon: v[1], half: v[2], n: Math.round(v[3]) }, key = createHash('sha1').update(`canopy4:${w.lat.toFixed(5)},${w.lon.toFixed(5)},${w.half},${w.n}`).digest('hex'), dir = join(cacheDir, 'canopy'), f = join(dir, key);
+    const w: Want = { lat: v[0], lon: v[1], half: v[2], n: Math.round(v[3]) }, /* raise this together with FORMAT in src/world/canopy.ts */ key = createHash('sha1').update(`canopy4:${w.lat.toFixed(5)},${w.lon.toFixed(5)},${w.half},${w.n}`).digest('hex'), dir = join(cacheDir, 'canopy'), f = join(dir, key);
     try {
       let p = busy.get(key); if (!p) { p = (async () => { try { return await readFile(f); } catch { /* not kept yet */ } const c = await canopy(w), out = Buffer.concat([Buffer.from(JSON.stringify({ source: c.id, credit: c.credit, unit: UNIT, n: w.n, half: w.half, green: !!c.green }) + '\n'), c.data, ...(c.green ? [c.green] : [])]); await mkdir(dir, { recursive: true }); await writeFile(`${f}.${process.pid}`, out); await rename(`${f}.${process.pid}`, f); return out; })().finally(() => busy.delete(key)); busy.set(key, p); }
       const out = await p; res.setHeader('Content-Type', 'application/octet-stream'); res.setHeader('Cache-Control', 'public, max-age=604800'); res.end(out);
     } catch (e) { res.statusCode = 502; res.end(String((e as Error).message ?? e)); }
   };
-  return { name: 'canopy', configureServer(s) { s.middlewares.use(handle); }, configurePreviewServer(s) { s.middlewares.use(handle); } };
+  return handle;
 }
