@@ -90,9 +90,14 @@ function wrapped(j: Uint8Array): ArrayBuffer {
   const tags = [[256, 4, 1, W], [257, 4, 1, H], [258, 3, 3, 134], [259, 3, 1, 7], [262, 3, 1, 6], [273, 4, 1, 140], [277, 3, 1, 3], [278, 4, 1, H], [279, 4, 1, j.length], [284, 3, 1, 1]], o = new ArrayBuffer(140 + j.length), v = new DataView(o); v.setUint16(0, 0x4949); v.setUint16(2, 42, true); v.setUint32(4, 8, true); v.setUint16(8, tags.length, true);
   tags.forEach(([id, type, n, x], i) => { const q = 10 + i * 12; v.setUint16(q, id, true); v.setUint16(q + 2, type, true); v.setUint32(q + 4, n, true); v.setUint32(q + 8, x, true); }); for (let i = 0; i < 3; i++) v.setUint16(134 + i * 2, 8, true); new Uint8Array(o).set(j, 140); return o;
 }
+/** Pixels of a TIFF or a JPEG. */
+export async function picture(body: ArrayBuffer): Promise<{ W: number; H: number; ch: number; d: Uint8Array }> {
+  const jpg = new Uint8Array(body, 0, 2)[0] === 0xff, im = await (await fromArrayBuffer(jpg ? wrapped(new Uint8Array(body)) : body)).getImage(), W = im.getWidth(), H = im.getHeight(), ch = im.getSamplesPerPixel(), d = (await im.readRasters({ interleave: true })) as unknown as Uint8Array, byte = (v: number) => Math.max(0, Math.min(255, v));
+  if (jpg) for (let i = 0; i < W * H * 3; i += 3) { const y = d[i], b = d[i + 1] - 128, r = d[i + 2] - 128; d[i] = byte(y + 1.402 * r); d[i + 1] = byte(y - 0.344 * b - 0.714 * r); d[i + 2] = byte(y + 1.772 * b); } return { W, H, ch, d };
+}
 /** Greenness from an infrared photo, -1 to 1, evened out over 2.5 m because shadows are noisy. Null when the photo is blank here. */
 async function greenness(w: Want, url: string): Promise<Grid | null> {
-  const body = await (await get(url)).arrayBuffer(), jpg = new Uint8Array(body, 0, 2)[0] === 0xff, im = await (await fromArrayBuffer(jpg ? wrapped(new Uint8Array(body)) : body)).getImage(), W = im.getWidth(), H = im.getHeight(), ch = im.getSamplesPerPixel(), d = (await im.readRasters({ interleave: true })) as unknown as Uint8Array; if (jpg) for (let i = 0; i < W * H * 3; i += 3) { const y = d[i], b = d[i + 1] - 128, r = d[i + 2] - 128; d[i] = Math.max(0, Math.min(255, y + 1.402 * r)); d[i + 1] = Math.max(0, Math.min(255, y - 0.344 * b - 0.714 * r)); d[i + 2] = Math.max(0, Math.min(255, y + 1.772 * b)); }
+  const body = await (await get(url)).arrayBuffer(), { W, H, ch, d } = await picture(body);
   let blank = 0; for (let i = 0; i < W * H; i++) if ((d[i * ch] > 249 && d[i * ch + 1] > 249 && d[i * ch + 2] > 249) || !(d[i * ch] + d[i * ch + 1] + d[i * ch + 2])) blank++; if (blank > W * H * 0.03) return null;
   // running sums, so the averaging costs the same whatever its width
   const sum = (c: number) => { const o = new Float64Array((W + 1) * (H + 1)); for (let y = 0; y < H; y++) { let r = 0; for (let x = 0; x < W; x++) { r += d[(y * W + x) * ch + c]; o[(y + 1) * (W + 1) + x + 1] = o[y * (W + 1) + x + 1] + r; } } return o; }, nir = sum(0), red = sum(1), k = Math.max(1, Math.round((1.25 * W) / (2 * w.half))), g = new Float32Array(w.n * w.n);
