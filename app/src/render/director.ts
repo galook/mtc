@@ -1,7 +1,7 @@
 import type { Sample } from '../sim';
 import type { RoadPath } from '../world/road';
 import type { P3, Sight } from './sight';
-import { byCrash } from './tripods';
+import { fallen, type Moment } from './tripods';
 
 /**
  * Cuts a finished ride like a film. Every shot is a plain function of the ride's own clock, so
@@ -38,6 +38,9 @@ export class Track {
   /** Points that have to be in view: the bike's middle, both ends and the rider. */
   marks(t: number): P3[] { const k = Math.round(this.k(t)), q = this.ride.samples[k], P = q.pose, [w, x, y, z] = [P[3], P[4], P[5], P[6]], R = (a: number, b: number, c: number): P3 => [P[0] + (1 - 2 * (y * y + z * z)) * a + 2 * (x * y - w * z) * b + 2 * (x * z + w * y) * c, P[1] + 2 * (x * y + w * z) * a + (1 - 2 * (x * x + z * z)) * b + 2 * (y * z - w * x) * c, P[2] + 2 * (x * z - w * y) * a + 2 * (y * z + w * x) * b + (1 - 2 * (x * x + y * y)) * c]; const o = [R(0, 0, 0.1), R(0.65, 0, -0.1), R(-0.7, 0, 0)]; if (q.body) o.push([q.body[0], q.body[1], q.body[2] + 0.15], [q.body[6], q.body[7], q.body[8] + 0.15]); else o.push(R(-0.2, 0, 0.72), R(-0.15, 0, 0.98)); return o; }
 
+  /** A stretch of the ride in steps of a fifth of a second, for finding a place to film it from. */
+  moments(a: number, b: number): Moment[] { const o: Moment[] = []; for (let t = a; t < b + 0.1; t += 0.2) { const u = Math.min(b, t); o.push({ t: u, v: this.on(u).v, marks: this.marks(u) }); } return o; }
+
   /** The picture a shot gives at one moment, or null where it has nowhere to stand. Helmet shots are filmed from the bike itself. */
   frame(q: Shot, t: number): Frame | null {
     const o = this.on(t), g = (x: number, y: number) => this.s.ground(x, y), cos = Math.cos(o.h), sin = Math.sin(o.h), sd = q.side ?? 1, off = (f: number, l: number, up: number, low = 0.35): P3 => { const x = o.x + cos * f - sin * l, y = o.y + sin * f + cos * l; return [x, y, Math.max(o.z + up, g(x, y) + low)]; }, roll = -o.lean * 0.12;
@@ -45,10 +48,10 @@ export class Track {
       case 'behind': return { eye: off(-(4.4 + o.v * 0.03), 0, 1.0, 0.6), at: off(1.2, 0, 0.36), fov: 50, roll: -roll };
       case 'low': return { eye: off(-3.3, sd * 0.9, -0.12, 0.42), at: off(0.9, 0, 0.18), fov: 48, roll: -roll * 1.4 };
       case 'front': { const f = this.further(t, 6.2 + o.v * 0.12); if (!f) return null; const x = f.x - Math.sin(f.h) * sd * 0.9, y = f.y + Math.cos(f.h) * sd * 0.9; return { eye: [x, y, g(x, y) + 0.85], at: [o.x, o.y, o.z + 0.22], fov: 34, roll: 0 }; }
-      case 'wheel': return { eye: off(-1.75, sd * 1.3, -0.2, 0.36), at: off(0.35, sd * 0.12, -0.12, 0), fov: 52, roll: -roll * 0.8 };
+      case 'wheel': return { eye: off(-2.15, sd * 1.5, -0.16, 0.38), at: off(0.3, 0, 0, 0), fov: 50, roll: -roll * 0.8 };
       case 'beside': return { eye: off(0.7, sd * 5.4, 0.25, 0.7), at: off(0.1, 0, 0.18, 0), fov: 36, roll: 0 };
       case 'above': { const a = (q.at ? q.at[0] : o.h) + 0.35; return { eye: [o.x - Math.cos(a) * 12, o.y - Math.sin(a) * 12, Math.max(o.z + 9, g(o.x - Math.cos(a) * 12, o.y - Math.sin(a) * 12) + 3)], at: q.at ? [o.x, o.y, o.z] : off(3, 0, 0, 0), fov: 46, roll: 0 }; }
-      case 'crane': case 'tripod': case 'fallen': { const p = q.at!, m = this.mid(t), d = Math.hypot(p[0] - m[0], p[1] - m[1], p[2] - m[2]); return { eye: p, at: [m[0], m[1], m[2] + 0.18], fov: lens((q.kind === 'crane' ? 4.4 : 2.5) + m[3], d, 5), roll: 0 }; }
+      case 'crane': case 'tripod': case 'fallen': { const p = q.at!, m = this.mid(t), d = Math.hypot(p[0] - m[0], p[1] - m[1], p[2] - m[2]); return { eye: p, at: [m[0], m[1], m[2] + 0.18], fov: lens((q.kind === 'crane' ? 4.4 : 2.5) + m[3], d, 5, q.kind === 'fallen' ? 70 : 58), roll: 0 }; }
       case 'circle': { const p = q.at!, a = sd + (t - q.from) * 0.16, x = p[0] + Math.cos(a) * 7.5, y = p[1] + Math.sin(a) * 7.5; return { eye: [x, y, Math.max(p[2] + 2.3, g(x, y) + 0.8)], at: p, fov: 46, roll: 0 }; }
       default: return null;
     }
@@ -103,11 +106,12 @@ export function direct(ride: Ride, s: Sight, pods: P3[], calm = false): { shots:
     }
   };
   if (!fell) film(0, T.end); else {
-    // the fall itself is one shot that begins before it and has the bike and the rider in it until they lie still
-    const lead = Math.max(0, stop - 1.1), slide: P3[] = []; for (let t = lead; t <= T.end; t += 0.2) { slide.push(T.marks(t)[0]); const q = T.marks(t); if (t > stop) slide.push(q[3]); } const at = byCrash(slide, s, r), rest = T.end - stop; if (lead > SHORT) film(0, lead);
-    const still = sm.find((q, i) => q.t > stop + 0.8 && i + 20 < sm.length && Math.hypot(sm[i + 20].pose[0] - q.pose[0], sm[i + 20].pose[1] - q.pose[1]) < 0.25)?.t ?? T.end, first: Shot = { kind: 'fallen', at, from: lead > SHORT ? lead : 0, to: T.end }, turn = Math.max(stop + 1.6, still + 0.3);
-    let best: Shot | null = null; if (!calm && rest > 3 && T.end - turn > 1.4) { const m = T.marks(T.end)[0]; let bs = 0.8; for (let k = 0; k < 16; k++) { const q: Shot = { kind: 'circle', at: [m[0], m[1], m[2] + 0.1], side: (k * Math.PI) / 8, from: turn, to: T.end }; let low = 1; for (let t = turn; t <= T.end; t += 0.2) low = Math.min(low, T.seen(q, t)); const a = Math.atan2(at[1] - m[1], at[0] - m[0]), d = Math.abs(Math.atan2(Math.sin(q.side! - a), Math.cos(q.side! - a))); low -= d < 0.6 ? 0.15 : 0; if (low > bs) { bs = low; best = q; } } }
-    if (best) first.to = turn; shots.push(first); if (best) shots.push(best);
+    // the fall itself begins a moment early, and has the bike and the rider in it until they lie still
+    const lead = Math.max(0, stop - 1.1), legs = fallen(T.moments(lead, T.end), s), from = lead > SHORT ? lead : 0; if (from) film(0, from);
+    legs.forEach((l, i) => shots.push({ kind: 'fallen', at: l.at, from: i ? l.from : from, to: legs[i + 1]?.from ?? T.end }));
+    // end on a slow turn around the wreck, if there is a side from which it can be seen all the way
+    const last = shots[shots.length - 1], still = sm.find((q, i) => q.t > stop + 0.8 && i + 20 < sm.length && Math.hypot(sm[i + 20].pose[0] - q.pose[0], sm[i + 20].pose[1] - q.pose[1]) < 0.25)?.t ?? T.end, turn = Math.max(stop + 1.6, still + 0.3, last.from + SHORT);
+    if (!calm && T.end - turn > 1.4) { const m = T.marks(T.end)[0], a0 = Math.atan2(last.at![1] - m[1], last.at![0] - m[0]); let bs = 0.8, best: Shot | null = null; for (let k = 0; k < 16; k++) { const q: Shot = { kind: 'circle', at: [m[0], m[1], m[2] + 0.1], side: (k * Math.PI) / 8, from: turn, to: T.end }; let low = 1; for (let t = turn; t <= T.end; t += 0.2) low = Math.min(low, T.seen(q, t)); const d = Math.abs(Math.atan2(Math.sin(q.side! - a0), Math.cos(q.side! - a0))); low -= d < 0.6 ? 0.15 : 0; if (low > bs) { bs = low; best = q; } } if (best) { last.to = turn; shots.push(best); } }
   }
   return { shots, track: T };
 }

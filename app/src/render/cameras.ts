@@ -1,17 +1,18 @@
 import * as THREE from 'three/webgpu';
+import type { Solids } from '../ride/solids';
 import type { Sample } from '../sim';
 import { nearest, type RoadPath } from '../world/road';
-import { direct, shotAt, type Shot, type Track } from './director';
+import { direct, shotAt, Track, type Shot } from './director';
 import type { Rig } from './rig';
 import { Sight, type P3, type Tree } from './sight';
-import { byCrash, tripods, type Coverage } from './tripods';
+import { fallen, tripods, type Coverage, type Moment } from './tripods';
 import { toWorld } from './view';
 
 export type CamMode = 'chase' | 'rider' | 'roadside' | 'drone' | 'orbit' | 'replay';
 /** What the cameras need to know once the bike is down: how it slides, where the rider went, and how hard the picture shakes. */
 export interface Fall { t: number; vx: number; vy: number; shake: number; rider: { x: number; y: number; z: number } | null }
 /** The parts of a simulation the cameras read to plan ahead. */
-export interface Film { samples: Sample[]; road: RoadPath; corner: { start: number; end: number; apex: number; left: boolean }; crashAt: number }
+export interface Film { solids: Solids | null; samples: Sample[]; road: RoadPath; corner: { start: number; end: number; apex: number; left: boolean }; crashAt: number }
 const cl = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x)), turn = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), DEG = 180 / Math.PI;
 /** Eyes a little behind where they really are, so that bars, dash and mirrors fit in the picture; metres from the base of the neck. */
 const EYE = [-0.02, 0.2] as const;
@@ -22,35 +23,33 @@ export class Cameras {
   mode: CamMode = 'chase'; yaw = 0; orbit = { a: 2.4, e: 0.22, d: 5.2 };
   private init = false; private hdg = 0; private vz = 0; private at = new THREE.Vector3(); private near = 1; private roll = 0; private wide = 0; private face = 0; private lift = 0; private gaze = 0; private tilt = 0; private head = new THREE.Quaternion();
   private trees: Tree[] = []; private around: Tree[] | null = null; private near0 = new THREE.Vector3(1e9, 1e9, 0); private dodge = 0; private side2 = 0;
-  private sight: Sight; private road: RoadPath | null = null; private spots: Coverage | null = null; private bend = { start: 0, end: 0 };
+  private sight: Sight | null = null; private spots0: Tree[] = []; private road: RoadPath | null = null; private spots: Coverage | null = null; private bend = { start: 0, end: 0 };
   // what is being played: where the bike is along the road, the fall if there is one, and the cut film
-  private film_: { samples: Sample[]; n: number; fall: { from: number; at: P3 | null } | null; shots: Shot[] | null; track: Track | null; calm: boolean } | null = null; private T = 0; private station = -1; private shot: Shot | null = null; private stood: P3 | null = null;
-  constructor(private cam: THREE.PerspectiveCamera, private height: (x: number, y: number) => number) { this.sight = new Sight(height); }
+  private film_: { samples: Sample[]; n: number; fall: { from: number; at: P3 }[] | null; shots: Shot[] | null; track: Track | null; calm: boolean } | null = null; private T = 0; private station = -1; private shot: Shot | null = null; private stood: P3 | null = null;
+  constructor(private cam: THREE.PerspectiveCamera, private height: (x: number, y: number) => number) {}
 
   /** Learn the bend and what stands around it. Where to film from is worked out when a view first asks for it. */
   place(r: RoadPath, start: number, end: number, spots: Tree[] = []) {
-    this.trees = spots.filter((t) => t.r > 0.5); this.around = null; this.sight = new Sight(this.height, spots, this.inside); this.road = r; this.bend = { start, end }; this.spots = null; this.film_ = null; this.station = -1;
+    this.trees = spots.filter((t) => t.r > 0.5); this.around = null; this.spots0 = spots; this.sight = null; this.road = r; this.bend = { start, end }; this.spots = null; this.film_ = null; this.station = -1;
   }
-  private get posts() { return (this.spots ??= tripods(this.road!, this.bend.start, this.bend.end, this.sight)); }
+  private get posts() { return (this.spots ??= tripods(this.road!, this.bend.start, this.bend.end, this.sight!)); }
   cut() { this.init = false; }
   /** The kind of picture on screen now, which in the replay is the shot that is running. */
   get showing(): string { return this.mode === 'replay' ? (this.shot?.kind ?? 'chase') : this.mode; }
 
   /** Say what is being played, before every update. `live` rides are still being ridden, so nothing about their future is known. */
   film(f: Film, T: number, live: boolean, calm: boolean) {
-    const sm = f.samples, n = live ? -1 : sm.length; if (!sm.length || !this.road) return; this.T = T;
+    const sm = f.samples, n = live ? -1 : sm.length; if (!sm.length || !this.road) return; this.T = T; this.sight ??= new Sight(this.height, this.spots0, this.inside, f.solids); void this.posts; // worked out on the first picture of a bend, not when someone picks the view
     if (!this.film_ || this.film_.samples !== sm || this.film_.n !== n || this.film_.calm !== calm) this.film_ = { samples: sm, n, fall: null, shots: null, track: null, calm };
     let a = 0, b = sm.length - 1; while (b - a > 1) { const m = (a + b) >> 1; if (sm[m].t <= T) a = m; else b = m; } const q = sm[a], down = f.crashAt > 0 && q.pose[15] > 0;
     if (!down) this.station = q.s / f.road.ds; else if (this.station < 0 || !this.init) this.station = (sm.find((p) => p.pose[15] > 0) ?? q).s / f.road.ds;
-    if (this.mode === 'roadside' && f.crashAt > 0 && !this.film_.fall) this.film_.fall = this.after(sm, f.crashAt, live);
-    if (this.mode === 'replay' && !live && !this.film_.shots) { const d = direct(f, this.sight, this.posts.pods, calm); this.film_.shots = d.shots; this.film_.track = d.track; }
+    if (this.mode === 'roadside' && f.crashAt > 0 && !this.film_.fall) this.film_.fall = this.after(f, live);
+    if (this.mode === 'replay' && !live && !this.film_.shots) { const d = direct(f, this.sight!, this.posts.pods, calm); this.film_.shots = d.shots; this.film_.track = d.track; }
   }
-  /** After a crash the bike leaves the road. Keep the tripod if it still sees everything, otherwise find a place next to the slide. */
-  private after(sm: Sample[], crash: number, live: boolean): { from: number; at: P3 | null } {
-    const i = sm.findIndex((q) => q.pose[15] > 0); if (i < 0) return { from: 1e9, at: null }; const path: P3[] = [], when: number[] = [], add = (x: number, y: number, z: number, t: number) => { path.push([x, y, z]); when.push(t); };
-    if (live) { const p = sm[Math.max(0, i - 6)].pose, q = sm[i].pose, h = sm[i].t - sm[Math.max(0, i - 6)].t || 1, vx = (q[0] - p[0]) / h, vy = (q[1] - p[1]) / h, v = Math.hypot(vx, vy), stop = v / 6; for (let u = 0; u <= 1; u += 0.125) { const t = u * stop, k = t * (1 - u / 2), x = q[0] + vx * k, y = q[1] + vy * k; add(x, y, this.sight.ground(x, y) + 0.3, crash + t); } } // nobody knows yet where it will stop: guess from the speed
-    else for (let k = i; k < sm.length; k += 9) { const q = sm[k]; add(q.pose[0], q.pose[1], q.pose[2], q.t); if (q.body) add(q.body[0], q.body[1], q.body[2], q.t); }
-    const now = this.leg(sm[i].s / this.road!.ds), bad = path.findIndex((p) => this.sight.clear(now, [p[0], p[1], p[2] + 0.25]) < 0.5 || Math.hypot(p[0] - now[0], p[1] - now[1]) > 55); return bad < 0 ? { from: 1e9, at: null } : { from: Math.max(crash, when[bad] - 0.25), at: byCrash(path, this.sight, this.road!) };
+  /** After a crash the bike leaves the road, so the tripod may have to move. While the ride is still going on nobody knows where the bike will stop, and its speed gives a guess. */
+  private after(f: Film, live: boolean): { from: number; at: P3 }[] {
+    const sm = f.samples, i = sm.findIndex((q) => q.pose[15] > 0), s = this.sight!; if (i < 0) return []; const now = this.leg(sm[i].s / f.road.ds); if (!live) return fallen((this.film_!.track ??= new Track(f, s)).moments(sm[i].t, sm[sm.length - 1].t), s, now);
+    const a = sm[Math.max(0, i - 6)], b = sm[i], h = b.t - a.t || 1, vx = (b.pose[0] - a.pose[0]) / h, vy = (b.pose[1] - a.pose[1]) / h, v = Math.hypot(vx, vy), stop = v / 6, way: Moment[] = []; for (let t = 0; t < stop + 1.5; t += 0.2) { const u = Math.min(t, stop), k = u - (u * u) / (2 * stop || 1), x = b.pose[0] + vx * k, y = b.pose[1] + vy * k; way.push({ t: b.t + t, v: v * (1 - u / (stop || 1)), marks: [[x, y, s.ground(x, y) + 0.35]] }); } return fallen(way, s, now);
   }
   private leg(i: number): P3 { const L = this.posts.legs; return (L.find((l) => i < l.to) ?? L[L.length - 1]).at; }
 
@@ -79,13 +78,13 @@ export class Cameras {
       if (mode === 'chase') { const d = 4.3 + speed * 0.035 + this.wide * (0.9 + cl(gap * 0.55, 0, 5)); this.dodge = fall ? this.dodge + (this.swing(this.at, this.hdg + this.yaw, d) - this.dodge) * e(2.6) : (this.side2 = 0); const h = this.hdg + this.yaw + this.dodge; free((q) => { P.set(this.at.x - Math.cos(h) * d * q, this.at.y - Math.sin(h) * d * q, this.vz + 1.02 + this.wide * (0.75 + cl(gap * 0.12, 0, 1.2))); clear(P); }); const lead = 1.2 * (1 - this.wide); T.set(this.at.x + Math.cos(this.hdg) * lead, this.at.y + Math.sin(this.hdg) * lead, this.at.z + 0.36); fov = 50 + cl(speed * 0.35, 0, 10); roll = this.roll * 0.12; }
       else if (mode === 'orbit') { const o = this.orbit, a = o.a + this.face; free((q) => { P.set(b.x + Math.cos(a) * Math.cos(o.e) * o.d * q, b.y + Math.sin(a) * Math.cos(o.e) * o.d * q, b.z + 0.1 + Math.sin(o.e) * o.d * q); clear(P, 0.25); }); T.set(b.x, b.y, b.z + 0.1); fov = 42; }
       else if (mode === 'drone') { const h = this.hdg + 0.35; free((q) => { P.set(this.at.x - Math.cos(h) * 13 * q, this.at.y - Math.sin(h) * 13 * q, this.vz + 9.5 + (1 - q) * 5); clear(P, 3); }); T.set(this.at.x + Math.cos(this.hdg) * 4, this.at.y + Math.sin(this.hdg) * 4, this.at.z); fov = 48; }
-      else if (mode === 'replay') { const q = F!.track!.frame(this.shot!, this.T); if (q) { P.set(...q.eye); T.set(...q.at); fov = q.fov; roll = q.roll; } }
+      else if (mode === 'replay') { const q = F!.track!.frame(this.shot!, this.T); if (q) { P.set(...q.eye); T.set(...q.at); fov = 2 * Math.atan(Math.tan(q.fov / 2 / DEG) * cl(1.15 / cam.aspect, 1, 1.7)) * DEG; roll = q.roll; } } // a narrow picture needs a wider lens
       else {
-        if (this.station < 0 && this.road) this.station = nearest(this.road, b.x, b.y, -1, { i: 0, t: 0, d: 0, dist: 0 }).i; const away = F?.fall?.at && this.T >= F.fall.from ? F.fall.at : null, at = away ?? (this.road ? this.leg(this.station) : null); if (at !== this.stood) { this.stood = at; this.lift = 0; }
+        if (this.station < 0 && this.road) this.station = nearest(this.road, b.x, b.y, -1, { i: 0, t: 0, d: 0, dist: 0 }).i; const away = F?.fall?.findLast((l) => this.T >= l.from)?.at, at = away ?? (this.road ? this.leg(this.station) : null); if (at !== this.stood) { this.stood = at; this.lift = 0; }
         P.set(...(at ?? ([this.at.x, this.at.y, this.at.z + 3] as P3))); T.copy(this.at); T.z += 0.18;
         // raise the tripod when the ground hides the bike
         let up = 0; for (; up < 9; up += 0.5) { let ok = true; for (let q = 1; q < 14 && ok; q++) { const g = q / 14; if (this.height(P.x + (T.x - P.x) * g, P.y + (T.y - P.y) * g) + 0.25 > P.z + up + (T.z - 0.1 - P.z - up) * g) ok = false; } if (ok) break; } this.lift += (up - this.lift) * e(2.5); P.z += this.lift;
-        const d = P.distanceTo(T); fov = cl(2 * Math.atan((2.6 + this.wide * cl(gap * 0.45, 0, 4)) / Math.max(3, d)) * DEG, 6, 58); }
+        const d = P.distanceTo(T), q = away && F?.track ? F.track.frame({ kind: 'fallen', from: 0, to: 0, at: away }, this.T) : null; if (q) { P.set(...q.eye); T.set(...q.at); fov = q.fov; } else fov = cl(2 * Math.atan((2.6 + this.wide * cl(gap * 0.45, 0, 4)) / Math.max(3, d)) * DEG, 6, 58); }
       toWorld(P.x, P.y, P.z, cam.position); cam.up.set(0, 1, 0); cam.lookAt(toWorld(T.x, T.y, T.z)); if (roll) cam.rotateZ(-roll);
     }
     if (fall && fall.shake > 0.004 && mode !== 'orbit') { const s = fall.shake * { chase: 0.02, rider: 0.03, roadside: 0.009, drone: 0.006, replay: 0.009 }[mode] * (fov / 52), t = fall.t; cam.rotateX(s * (Math.sin(t * 71) + 0.5 * Math.sin(t * 113 + 1))); cam.rotateY(s * 0.7 * Math.sin(t * 59 + 2)); cam.rotateZ(s * 0.8 * Math.sin(t * 47 + 4)); }
