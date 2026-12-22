@@ -1,13 +1,17 @@
 import type { Canopy } from './canopy';
 import { type Cover } from './cover';
+import { frontFences, gardens } from './gardens';
 import type { Osm, OsmArea } from './geo';
+import type { region } from './houses';
 import type { RoadPath } from './road';
 import type { P2 } from './roofs';
 
 /** Something that stands on one spot; `a` is the way it faces, anticlockwise from east. */
 export interface Stand { x: number; y: number; a: number; h: number }
 export type Barrier = 'wall' | 'fence' | 'retaining';
-export interface Line { kind: Barrier; pts: P2[]; h: number }
+/** What a garden fence is made of; mapped ones have none of these, because the map seldom says */
+export type Look = 'planks' | 'pales' | 'mesh' | 'plaster' | 'brick';
+export interface Line { kind: Barrier; pts: P2[]; h: number; look?: Look }
 export interface Street {
   lamps: Stand[]; signals: Stand[]; signs: (Stand & { kind: 'stop' | 'yield' | 'bus' })[]; bollards: Stand[]; benches: Stand[]; bins: Stand[]; pylons: Stand[]; poles: Stand[];
   /** Painted crossings: the road, the point along it, and how wide the paint is along the road */ zebras: { road: RoadPath; main: boolean; i: number }[];
@@ -15,7 +19,7 @@ export interface Street {
 }
 /** A raised pavement along one side of a road: its outer edge for each point of the road, 0 where there is none. */
 export interface Pavement { road: RoadPath; main: boolean; side: 1 | -1; width: Float32Array; /** How far the kerb is sunk for a crossing, 0 to 1 */ low: Float32Array }
-export interface StreetSite { half: number; osm: Osm; road: RoadPath; sides: RoadPath[]; cover: Cover; survey: Canopy | null; right: boolean; edge(x: number, y: number): number; sideEdge(x: number, y: number): number }
+export interface StreetSite { half: number; osm: Osm; road: RoadPath; sides: RoadPath[]; cover: Cover; survey: Canopy | null; right: boolean; edge(x: number, y: number): number; sideEdge(x: number, y: number): number; /** Roads that gardens open onto and the part of the world, for the fences the map leaves out; without it none are added */ fronts?: { roads: RoadPath[]; where: ReturnType<typeof region> } }
 
 const num = (v?: string) => { const n = parseFloat(v ?? ''); return n > 0 ? n : NaN; };
 /** Cut a line into even steps, never losing its corners. */
@@ -67,6 +71,13 @@ export function layStreet(s: StreetSite): Street {
       // stubs vanish, and the edge runs evenly: the pavement narrows ahead of a tight spot and widens after it, never past what is paved
       for (let i = 0, a = -1; i <= r.n; i++) { if (i < r.n && w[i]) { if (a < 0) a = i; } else if (a >= 0) { if ((i - a) * r.ds < 10) w.fill(0, a, i); else even(w, a, i, Math.max(1, Math.round(2 / r.ds)), r.ds); a = -1; } }
       for (const z of barred.get(r) ?? []) for (let i = Math.max(0, z - Math.ceil(4 / r.ds)); i <= Math.min(r.n - 1, z + Math.ceil(4 / r.ds)); i++) low[i] = Math.max(low[i], Math.min(1, Math.max(0, (3.6 - Math.abs(i - z) * r.ds) / 1.2))); if (w.some((v) => v > 0)) out.pavements.push({ road: r, main: !k, side, width: w, low }); } });
+  if (s.fronts) {
+    const n = s.survey?.n ?? Math.round(half * 4), g = { n, half }, k = n / (2 * half), land = gardens(g, osm.areas, s.survey), cell = (x: number, y: number) => { const i = Math.floor((x + half) * k), j = Math.floor((half - y) * k); return i < 0 || j < 0 || i >= n || j >= n ? -1 : j * n + i; }, green = s.survey?.green, h = s.survey?.h;
+    const known = new Set<string>(), K = 4, spot = (x: number, y: number) => `${Math.floor(x / K)}/${Math.floor(y / K)}`; for (const w of osm.ways) if (/^(fence|wall|hedge|city_wall|railing|retaining_wall|guard_rail)$/.test(w.tags.barrier ?? '')) for (const [x, y] of stepped(w.pts, 3)) for (let v = -1; v < 2; v++) for (let u = -1; u < 2; u++) known.add(spot(x + u * K, y + v * K));
+    out.lines.push(...frontFences({ roads: s.fronts.roads, pavements: out.pavements, where: s.fronts.where, land: { homes: land.homes, on: (x, y) => { const c = cell(x, y); return c >= 0 && !!land.on[c]; } }, other: (r, x, y) => apart(all, all.indexOf(r), x, y, cells, C), mapped: (x, y) => known.has(spot(x, y)),
+      // under a crown nobody knows the ground, and a fence does not end there
+      open: (x, y) => { if (!near(x, y) || railed.has(rail(x, y))) return true; const q = cover.at(x, y), c = cell(x, y); return q === 4 || q === 3 || q === 5 || q === 6 || (q === 2 && !(c >= 0 && h && green && h[c] > 1.5 && green[c] > 0.05)); } }));
+  }
   return out;
 }
 /** Evens out the widths from `a` to `b` without raising any: they change by a quarter of a metre per metre at most, and small steps are rounded off over `m` points to each side. */

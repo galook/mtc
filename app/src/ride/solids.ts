@@ -1,7 +1,7 @@
 import { L, type Bike } from '../physics/bike';
 
 /** Something by the road that does not give way: a line on the ground with a thickness and a height. */
-export interface Solid { x0: number; y0: number; x1: number; y1: number; /** Ground level and height above it */ z: number; top: number; r: number; /** Which way it faces, towards the road; 0, 0 for things you can hit from any side */ nx: number; ny: number; what: 'guardrail' | 'stone' | 'tree' }
+export interface Solid { x0: number; y0: number; x1: number; y1: number; /** Ground level and height above it */ z: number; top: number; r: number; /** Which way it faces, towards the road; 0, 0 for things you can hit from any side */ nx: number; ny: number; what: 'guardrail' | 'stone' | 'tree' | 'fence' }
 /** A contact with one of them. */
 export interface Knock { x: number; y: number; z: number; /** Height above the ground */ up: number; force: number; into: number; vx: number; vy: number; what: Solid['what'] }
 const CELL = 4;

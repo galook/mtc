@@ -6,10 +6,10 @@ import { Simulation } from '../src/sim';
 import { bend } from './bend';
 
 const GRADE = 0.06, ground = (x: number) => x * GRADE;
-/** Ride until everything has come to rest. `rail` puts a guardrail along both edges. */
-function ride(R: number, deg: number, o: Partial<Conditions> = {}, rail = false, push?: Partial<Simulation['input']>) {
+/** Ride until everything has come to rest. `rail` puts a guardrail along both edges, or a fence. */
+function ride(R: number, deg: number, o: Partial<Conditions> = {}, rail: boolean | 'fence' = false, push?: Partial<Simulation['input']>) {
   const { road, at } = bend(R, deg), s = new Simulation(road, ground, { ...defaults(), maxLean: 60, ...o }, at);
-  if (rail) { const S = new Solids(); for (const sd of [1, -1]) for (let i = 1; i < road.n - 2; i++) { const p = (j: number) => { const d = sd * (road.hw[j] + 0.62); return [road.x[j] - Math.sin(road.hdg[j]) * d, road.y[j] + Math.cos(road.hdg[j]) * d]; }, [x0, y0] = p(i), [x1, y1] = p(i + 1); S.add({ x0, y0, x1, y1, z: s.surface.height(x0, y0), top: 0.78, r: 0.04, nx: sd * Math.sin(road.hdg[i]), ny: -sd * Math.cos(road.hdg[i]), what: 'guardrail' }); } s.solids = S; }
+  if (rail) { const S = new Solids(); for (const sd of [1, -1]) for (let i = 1; i < road.n - 2; i++) { const p = (j: number) => { const d = sd * (road.hw[j] + 0.62); return [road.x[j] - Math.sin(road.hdg[j]) * d, road.y[j] + Math.cos(road.hdg[j]) * d]; }, [x0, y0] = p(i), [x1, y1] = p(i + 1); S.add({ x0, y0, x1, y1, z: s.surface.height(x0, y0), ...(rail === 'fence' ? { top: 1.4, r: 0.1, nx: 0, ny: 0, what: 'fence' } : { top: 0.78, r: 0.04, nx: sd * Math.sin(road.hdg[i]), ny: -sd * Math.cos(road.hdg[i]), what: 'guardrail' }) }); } s.solids = S; }
   if (push) { s.mode = 'raw'; s.input = { steer: 0, throttle: 0, brake: 0, rear: 0, hang: 0, ...push }; } s.reset();
   let tail = 0, top = 0, v0 = 0; while (s.time < 40 && tail < 5) { s.tick(0.001); if (s.finished) tail += 0.001; if (s.down) { const v = Math.hypot(s.bike.u[0], s.bike.u[1], s.bike.u[2]); v0 ||= v; top = Math.max(top, v); } } return { s, v0, top };
 }
@@ -26,5 +26,6 @@ describe('coming apart in a crash', () => {
     const { s, v0, top } = ride(40, 90, { cornerSpeed: 90 }, true), b = s.bike.pos; let past = 1e9; for (let i = 0; i < s.road.n; i++) past = Math.min(past, Math.hypot(s.road.x[i] - b[0], s.road.y[i] - b[1]) - s.road.hw[i]);
     console.log('rest', past.toFixed(2), 'm past the edge'); expect(top).toBeLessThan(v0 * 1.05); expect(past).toBeLessThan(0.8);
   });
+  it('counts riding into a garden fence as a crash, whichever side it faces', () => { const { s } = ride(40, 90, { tc: false }, 'fence', { throttle: 1, steer: 0.02 }); expect(s.cause).toMatch(/^Hit a fence at \d+ km\/h\.$/); });
   it('counts riding into a guardrail as a crash', () => { const { s } = ride(40, 90, { tc: false }, true, { throttle: 1, steer: 0.02 }); expect(s.cause).toMatch(/^Hit a guardrail at \d+ km\/h\.$/); });
 });

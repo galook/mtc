@@ -90,7 +90,7 @@ function boards(m: THREE.Material, at: Spot[], shadow: boolean): THREE.Mesh {
 const SPAN = 0.42, /** The same for bushes */ WIDE = 1.35, keep: { kit?: Record<'firs' | 'oaks' | 'scrubs', { leaves: THREE.BufferGeometry; wood: THREE.BufferGeometry }[]>; shot?: { color: THREE.Texture; normal: THREE.Texture }; low?: { color: THREE.Texture; normal: THREE.Texture } } = {};
 /** The close-up trees at unit height, for the film export */
 export const treeKit = () => keep.kit;
-export interface Cover { group: THREE.Group; mask: THREE.Texture; count: number; spots: { x: number; y: number; r: number; h: number }[] }
+export interface Cover { group: THREE.Group; mask: THREE.Texture; count: number; spots: { x: number; y: number; r: number; h: number; /** Only bushes say so: they have leaves down to the ground and no trunk */ kind?: 'bush' }[] }
 /** Draws the given plants: full trees near the ridden road, pictures of them further out. */
 export function plant(place: Place, gr: Ground, corner: number, plants: Plant[], f: Foliage, r: THREE.WebGPURenderer, kinds?: Kinds): Cover {
   const G = new THREE.Group(), N = 560, half = NEAR, cell = (2 * half) / N, small = new OffscreenCanvas(N, N), sg = small.getContext('2d', { willReadFrequently: true })!; sg.imageSmoothingQuality = 'high'; sg.drawImage(place.near.canvas, 0, 0, N, N); const px = sg.getImageData(0, 0, N, N).data, R = tex.rng(77), mask = new Uint8Array(N * N * 4);
@@ -114,7 +114,7 @@ export function plant(place: Place, gr: Ground, corner: number, plants: Plant[],
   for (const [list, sheet, sh] of [[rows(away.a, away.b, away.c), shot, { cols: 8, rows: 3, foot: 0, gain: GN }], [rows(away.tall, away.young), f.fir, { cols: 8, rows: 2, foot: 0, gain: [1.15, 1.2, 1.2] }], [away.leaf, f.crown, { cols: 4, rows: 2, foot: 0, gain: [1.12, 1.2, 1.2] }], [rows(...away.bush), low, { cols: 8, rows: 2, foot: 0, gain: GL }]] as [Spot[], Foliage['fir'], Sheet][]) { if (!list.length) continue; const m = standIn(sheet, sh); for (const t of tiled(list, 150)) { const c = t.reduce((b, q) => Math.min(b, route(q.x, q.y)), 1e9); G.add(boards(m, t, c < 90)); } }
   const mt = new THREE.DataTexture(mask, N, N, THREE.RGBAFormat); mt.flipY = true; mt.magFilter = mt.minFilter = THREE.LinearFilter; mt.needsUpdate = true;
   G.add(grass(place, gr, corner, f, (x, y) => { const i = at(x, y); return { green: px[i + 1] - Math.max(px[i], px[i + 2]), l: lumOf(i), c: [px[i], px[i + 1], px[i + 2]], m: mask[i] }; }, kinds)); G.add(rocks(gr, corner, place, (x, y) => { const i = at(x, y); return { green: px[i + 1] - Math.max(px[i], px[i + 2]), l: lumOf(i) }; }, kinds));
-  return { group: G, mask: mt, count: plants.length, spots: plants.filter((p) => route(p.x, p.y) < 120).map((p) => ({ x: p.x, y: p.y, r: p.r, h: p.h })) };
+  return { group: G, mask: mt, count: plants.length, spots: plants.filter((p) => route(p.x, p.y) < 120).map((p) => ({ x: p.x, y: p.y, r: p.r, h: p.h, ...(p.kind === 'bush' ? { kind: 'bush' as const } : {}) })) };
 }
 
 function grass(place: Place, gr: Ground, corner: number, f: Foliage, look: (x: number, y: number) => { green: number; l: number; c: number[]; m: number }, kinds?: Kinds): THREE.Group {

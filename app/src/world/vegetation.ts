@@ -1,6 +1,7 @@
 import { loadCanopy, type Canopy } from './canopy';
-import { fillRings, findCrowns, grow, usual, widest, type Grid } from './crowns';
+import { fillRings, findCrowns, grow, usual, widest, type Crown, type Grid } from './crowns';
 import type { Ortho, Osm, OsmTree } from './geo';
+import { gardens, shrubby } from './gardens';
 import type { Ground } from './ground';
 import { NEAR, type Place } from './place';
 import { fillWood, room, tops, treeline, woodland } from './stands';
@@ -13,7 +14,7 @@ export interface Site {
   /** Metres to the nearest paving edge, negative on the paving */ clear(x: number, y: number): number;
   /** Metres to the road being ridden */ away(x: number, y: number): number;
   /** Aerial photo colour at a point, 0 to 255 */ photo?(x: number, y: number): [number, number, number]; /** The photo is too coarse to show single trees */ blurred?: boolean;
-  /** Inside a town, where trees stand in parks and gardens and not in woods */ town?(x: number, y: number): boolean;
+  /** Inside a town, where trees stand in parks and gardens and not in woods */ town?(x: number, y: number): boolean; /** Under a pavement */ paved?(x: number, y: number): boolean;
 }
 
 const rng = (seed: number) => { let s = seed | 0 || 1; return () => { s = Math.imul(s ^ (s >>> 15), 2246822519); s = Math.imul(s ^ (s >>> 13), 3266489917); s ^= s >>> 16; return (s >>> 0) / 4294967296; }; };
@@ -44,7 +45,9 @@ export function layPlants(s: Site): Plant[] {
   /** A crown can hang over the road or a roof, its trunk cannot: move it to the nearest place it could stand. */
   const stand = (x: number, y: number, r: number, need: number): [number, number] | null => { if (fits(x, y, need)) return [x, y]; for (let d = 0.5; d <= r + 1.5; d += 0.5) for (let a = 0; a < 16; a++) { const u = x + Math.cos(a * 0.3927) * d, v = y + Math.sin(a * 0.3927) * d; if (fits(u, v, need)) return [u, v]; } return null; };
   const need = (h: number, r: number) => (h < 3 ? 0.3 + r * 0.8 : 0.7), plants: Plant[] = [], mapped = osm.trees.filter((t) => Math.abs(t.x) < half - 2 && Math.abs(t.y) < half - 2);
-  const add = (x: number, y: number, h: number, r: number, kind: Plant['kind'], source: Plant['source']) => { const p = stand(x, y, r, need(h, r)); if (p) plants.push({ x: p[0], y: p[1], h, r, kind, source }); };
+  /** A tall hedge is cut back where a road or a pavement begins. Its leaves reach a third further than its radius. */
+  const trim = (x: number, y: number, r: number): [number, number, number] | null => { for (const f of [1, 0.75, 0.55]) { const q = Math.max(0.6, r * f), out = q * 1.3, ok = (u: number, v: number) => { if (!fits(u, v, out + 0.2)) return false; if (s.paved) for (let a = 0; a < 8; a++) if (s.paved(u + Math.cos(a * 0.7854) * out * 0.9, v + Math.sin(a * 0.7854) * out * 0.9)) return false; return true; }; for (let d = 0; d <= r * 0.8 + 0.5; d += 0.4) for (let a = 0; a < (d ? 12 : 1); a++) { const u = x + Math.cos(a * 0.5236) * d, v = y + Math.sin(a * 0.5236) * d; if (ok(u, v)) return [u, v, q]; } } return null; };
+  const add = (x: number, y: number, h: number, r: number, kind: Plant['kind'], source: Plant['source']) => { if (kind === 'bush' && h >= 3) { const p = trim(x, y, r); if (p) plants.push({ x: p[0], y: p[1], h, r: p[2], kind, source }); return; } const p = stand(x, y, r, need(h, r)); if (p) plants.push({ x: p[0], y: p[1], h, r, kind, source }); };
   const known = (t: OsmTree, h: number): Plant['kind'] => { const q = needles(t.tags); return q === null ? (R() < 0.1 ? 'conifer' : 'broadleaf') : q && h > 1.5 ? 'conifer' : 'broadleaf'; }, tall = (t: OsmTree) => { const v = parseFloat(t.tags.height ?? ''); return v > 1 && v < 60 ? v : NaN; };
 
   /** A mapped hedge is a row of bushes, unless the survey has already put some there. */
@@ -61,12 +64,14 @@ export function layPlants(s: Site): Plant[] {
     crowns.forEach((c, i) => { const q = key(c.x, c.y); (near.get(q) ?? near.set(q, []).get(q)!).push(i); });
     for (const t of mapped) { let best = -1, bd = 1e9; for (let a = -10; a <= 10; a += 10) for (let b = -10; b <= 10; b += 10) for (const i of near.get(key(t.x + a, t.y + b)) ?? []) { const c = crowns[i], d = Math.hypot(c.x - t.x, c.y - t.y); if (c.h >= 2 && d < Math.max(2.5, c.r + 0.7) && d - c.r * 0.5 < bd) { bd = d - c.r * 0.5; best = i; } } if (best < 0) alone.push(t); else (owner.get(best) ?? owner.set(best, []).get(best)!).push(t); }
     const top = (x: number, y: number) => { let z = 0; for (let v = -1.5; v <= 1.5; v += 0.5) for (let u = -1.5; u <= 1.5; u += 0.5) { const c = cell(x + u, y + v); if (c >= 0 && ok[c]) z = Math.max(z, h[c]); } return z; };
+    // beside houses low growth without gaps is a hedge or a shrubbery; the coarse maps cannot tell
+    const yard = exact ? null : gardens(g, osm.areas, survey).on, hedge = (c: Crown) => { const q = cell(c.x, c.y); return !!yard && q >= 0 && !!yard[q] && !inWood(c.x, c.y) && shrubby(c, (x, y) => { const e = cell(x, y); return e >= 0 && !!ok[e]; }); };
     crowns.forEach((c, i) => {
       const ts = owner.get(i); if (ts) { for (const t of ts) { const z = (exact && tall(t)) || (ts.length > 1 ? Math.max(2, top(t.x, t.y)) : c.h); add(t.x, t.y, z, ts.length > 1 ? Math.min(widest(z), Math.max(0.8, c.r / Math.sqrt(ts.length))) : c.r, known(t, z), 'measured'); } return; }
       // the global map is too coarse to tell trees apart, so where people have mapped them one by one it adds none
       if (exact && mapped.some((t) => Math.abs(t.x - c.x) < 15 && Math.abs(t.y - c.y) < 15)) return;
       // low growth far from the road is left to the photo
-      if (c.h < 4 && s.away(c.x, c.y) > (c.h < 1.6 ? 70 : c.h < 2.6 ? 130 : 220)) return; add(c.x, c.y, c.h, c.h >= 3 && inWood(c.x, c.y) ? Math.min(c.r, 1.4 * room(top10(c.x, c.y))) : c.r, kindAt(c.x, c.y, c.h), 'measured');
+      if (c.h < 4 && s.away(c.x, c.y) > (c.h < 1.6 ? 70 : c.h < 2.6 ? 130 : 220)) return; add(c.x, c.y, c.h, c.h >= 3 && inWood(c.x, c.y) ? Math.min(c.r, 1.4 * room(top10(c.x, c.y))) : c.r, ((kind) => (hedge(c) ? 'bush' : kind))(kindAt(c.x, c.y, c.h)), 'measured');
     });
     for (const t of fillWood(g, h, tall3, forest, top10, plants.filter((p) => p.h >= 3), (x, y) => fits(x, y, 1.5), rng(78))) plants.push({ ...t, kind: kindAt(t.x, t.y, t.h), source: 'estimated' });
     // on the map but not in the survey: planted since, or too thin to show
@@ -91,11 +96,11 @@ export function photoOf(o: Ortho, N = 1120): (x: number, y: number) => [number, 
   const small = new OffscreenCanvas(N, N), g = small.getContext('2d', { willReadFrequently: true })!, half = o.half; g.imageSmoothingQuality = 'high'; g.drawImage(o.canvas, 0, 0, N, N); const px = g.getImageData(0, 0, N, N).data; return (x, y) => { const u = Math.max(0, Math.min(N - 1, (((x + half) * N) / (2 * half)) | 0)), v = Math.max(0, Math.min(N - 1, (((half - y) * N) / (2 * half)) | 0)), i = (v * N + u) * 4; return [px[i], px[i + 1], px[i + 2]]; };
 }
 /** Where trees and bushes stand: measured where a survey answers, otherwise from the map. */
-export async function placePlants(place: Place, gr: Ground, seen?: Canopy | null, photo?: Site['photo'], town?: Site['town']): Promise<Vegetation> {
+export async function placePlants(place: Place, gr: Ground, seen?: Canopy | null, photo?: Site['photo'], town?: Site['town'], paved?: Site['paved']): Promise<Vegetation> {
   const half = NEAR, road = place.road, look = photo ?? photoOf(place.near);
   const survey = seen === undefined ? await loadCanopy(place.frame, half) : seen, plants = layPlants({
     half, lat: place.frame.lat, altitude: place.altitude, osm: place.osm, survey, clear: (x, y) => Math.min(gr.edge(x, y)?.e ?? 99, gr.sideEdge(x, y)),
     away: (x, y) => { let b = 1e9; for (let i = 0; i < road.n; i += 8) b = Math.min(b, Math.hypot(x - road.x[i], y - road.y[i])); return b; },
-    photo: look, blurred: place.near.res > 1.2, town,
+    photo: look, blurred: place.near.res > 1.2, town, paved,
   }); return { plants, credit: survey?.credit ?? '' };
 }
