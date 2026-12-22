@@ -21,6 +21,12 @@ const num = (v?: string) => { const n = parseFloat(v ?? ''); return n > 0 ? n : 
 /** Cut a line into even steps, never losing its corners. */
 export function stepped(pts: P2[], step: number): P2[] { const o: P2[] = []; for (let i = 1; i < pts.length; i++) { const [ax, ay] = pts[i - 1], [bx, by] = pts[i], n = Math.max(1, Math.round(Math.hypot(bx - ax, by - ay) / step)); for (let k = i === 1 ? 0 : 1; k <= n; k++) o.push([ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n]); } return o; }
 
+/** Whether a point lies under a pavement, well inside its outer edge, so that the ground there can be kept out of the way. */
+export function paving(list: Pavement[], half: number): (x: number, y: number) => boolean {
+  const k = 2, n = Math.ceil(2 * half * k), on = new Uint8Array(n * n); for (const p of list) { const r = p.road; for (let i = 0; i < r.n - 1; i++) { const w = Math.min(p.width[i], p.width[i + 1]); if (!w) continue; const m = Math.max(1, Math.ceil(r.ds * 2.5)); for (let t = 0; t <= m; t++) for (let o = -0.1; o <= w - 0.3; o += 0.35) { const f = t / m, d = p.side * (r.hw[i] + o), h = r.hdg[i] + (r.hdg[i + 1] - r.hdg[i]) * f, a = Math.floor((r.x[i] + (r.x[i + 1] - r.x[i]) * f - Math.sin(h) * d + half) * k), b = Math.floor((r.y[i] + (r.y[i + 1] - r.y[i]) * f + Math.cos(h) * d + half) * k); if (a >= 0 && b >= 0 && a < n && b < n) on[b * n + a] = 1; } } }
+  return (x, y) => { const a = Math.floor((x + half) * k), b = Math.floor((y + half) * k); return a >= 0 && b >= 0 && a < n && b < n && !!on[b * n + a]; };
+}
+
 /** Street furniture, tracks, walls and pavements. Everything here is on the map, except that a pavement's width is read off the ground cover. */
 export function layStreet(s: StreetSite): Street {
   const { half, osm, cover } = s, near = (x: number, y: number) => Math.abs(x) < half - 1 && Math.abs(y) < half - 1, all = [s.road, ...s.sides], cells = new Map<string, [number, number][]>(), C = 14;
@@ -52,14 +58,21 @@ export function layStreet(s: StreetSite): Street {
     const h = Math.min(12, num(t.height) || (seen.length > line.length * 0.5 ? seen[seen.length >> 1] : kind === 'fence' ? 1.3 : kind === 'retaining' ? 1 : t.barrier === 'city_wall' ? 5 : 1.8)); let run: P2[] = []; const flush = () => { if (run.length > 1) out.lines.push({ kind, pts: run, h }); run = []; }; for (const p of line) if (near(...p) && s.edge(...p) > 0.25 && s.sideEdge(...p) > 0.15) run.push(p); else flush(); flush(); }
   out.water = osm.areas.filter((a) => !a.partial && (a.tags.natural === 'water' || a.tags.waterway === 'riverbank' || a.tags.leisure === 'swimming_pool' || a.tags.amenity === 'fountain') && a.outer.some((r) => r.some((p) => near(...p))));
 
+  // rails stay in the open: no pavement is laid over them
+  const railed = new Set<string>(), rail = (x: number, y: number) => `${Math.round(x * 2)}/${Math.round(y * 2)}`; for (const t of out.tracks) for (const [x, y] of stepped(t.pts, 0.5)) for (let v = -1; v <= 1; v += 0.5) for (let u = -1; u <= 1; u += 0.5) if (u * u + v * v < 1.1) railed.add(rail(x + u, y + v));
   // pavements: paved ground beside a road in town, as wide as it is paved, up to a usual width
   const barred = new Map<RoadPath, number[]>(); for (const z of out.zebras) (barred.get(z.road) ?? barred.set(z.road, []).get(z.road)!).push(z.i);
-  all.forEach((r, k) => { for (const side of [1, -1] as const) { const w = new Float32Array(r.n), low = new Float32Array(r.n), other = (x: number, y: number) => (k ? Math.min(s.edge(x, y), apart(all, k, x, y, cells, C)) : s.sideEdge(x, y)); let any = false;
-      for (let i = 0; i < r.n; i++) { const nx = -Math.sin(r.hdg[i]) * side, ny = Math.cos(r.hdg[i]) * side; let d = 0.35, wall = false; for (; d <= 4.8; d += 0.25) { const x = r.x[i] + nx * (r.hw[i] + d), y = r.y[i] + ny * (r.hw[i] + d); if (!near(x, y) || !cover.inTown(x, y) || other(x, y) < 0.3) break; const c = cover.at(x, y); if (c === 4) wall = true; if (c !== 2 && !(c === 3 && d < 1)) break; } /* up to a wall that stands close, otherwise a usual width */ w[i] = d > 0.8 ? (wall ? d + 0.05 : Math.min(3, d - 0.1)) : 0; }
-      // no crumbs, no notches: gaps of a metre or two close, stubs vanish, and the edge runs evenly
-      const m = Math.max(1, Math.round(3 / r.ds)), f = w.map((_, i) => { const v: number[] = []; for (let j = Math.max(0, i - m); j <= Math.min(r.n - 1, i + m); j++) v.push(w[j]); v.sort((a, b) => a - b); return v[v.length >> 1]; }); for (let i = 0; i < r.n; i++) { let t = 0, n = 0; if (f[i] && w[i]) for (let j = Math.max(0, i - m); j <= Math.min(r.n - 1, i + m); j++) if (f[j]) { t += f[j]; n++; } w[i] = n ? Math.min(t / n, Math.max(w[i], 0.8)) : 0; if (w[i]) any = true; } for (let i = 0, a = -1; i <= r.n; i++) { if (i < r.n && w[i]) { if (a < 0) a = i; } else if (a >= 0) { if ((i - a) * r.ds < 10) w.fill(0, a, i); a = -1; } }
-      for (const z of barred.get(r) ?? []) for (let i = Math.max(0, z - Math.ceil(4 / r.ds)); i <= Math.min(r.n - 1, z + Math.ceil(4 / r.ds)); i++) low[i] = Math.max(low[i], Math.min(1, Math.max(0, (3.6 - Math.abs(i - z) * r.ds) / 1.2))); if (any) out.pavements.push({ road: r, main: !k, side, width: w, low }); } });
+  all.forEach((r, k) => { for (const side of [1, -1] as const) { const w = new Float32Array(r.n), low = new Float32Array(r.n), other = (x: number, y: number) => (k ? Math.min(s.edge(x, y), apart(all, k, x, y, cells, C)) : s.sideEdge(x, y));
+      for (let i = 0; i < r.n; i++) { const nx = -Math.sin(r.hdg[i]) * side, ny = Math.cos(r.hdg[i]) * side; let d = 0.35, wall = false; for (; d <= 4.8; d += 0.25) { const x = r.x[i] + nx * (r.hw[i] + d), y = r.y[i] + ny * (r.hw[i] + d); if (!near(x, y) || !cover.inTown(x, y) || other(x, y) < 0.3 || railed.has(rail(x, y))) break; const c = cover.at(x, y); if (c === 4) wall = true; if (c !== 2 && !(c === 3 && d < 1)) break; } /* up to a wall that stands close and a little into it, otherwise a usual width */ w[i] = d > 0.8 ? (wall ? d + 0.35 : Math.min(3, d - 0.1)) : 0; }
+      // stubs vanish, and the edge runs evenly: the pavement narrows ahead of a tight spot and widens after it, never past what is paved
+      for (let i = 0, a = -1; i <= r.n; i++) { if (i < r.n && w[i]) { if (a < 0) a = i; } else if (a >= 0) { if ((i - a) * r.ds < 10) w.fill(0, a, i); else even(w, a, i, Math.max(1, Math.round(2 / r.ds)), r.ds); a = -1; } }
+      for (const z of barred.get(r) ?? []) for (let i = Math.max(0, z - Math.ceil(4 / r.ds)); i <= Math.min(r.n - 1, z + Math.ceil(4 / r.ds)); i++) low[i] = Math.max(low[i], Math.min(1, Math.max(0, (3.6 - Math.abs(i - z) * r.ds) / 1.2))); if (w.some((v) => v > 0)) out.pavements.push({ road: r, main: !k, side, width: w, low }); } });
   return out;
+}
+/** Evens out the widths from `a` to `b` without raising any: they change by a quarter of a metre per metre at most, and small steps are rounded off over `m` points to each side. */
+function even(w: Float32Array, a: number, b: number, m: number, ds: number) {
+  for (let i = a + 1; i < b; i++) w[i] = Math.min(w[i], w[i - 1] + 0.25 * ds); for (let i = b - 2; i >= a; i--) w[i] = Math.min(w[i], w[i + 1] + 0.25 * ds);
+  const from = (i: number) => Math.max(a, i - m), to = (i: number) => Math.min(b - 1, i + m), low = w.slice(); for (let i = a; i < b; i++) for (let j = from(i); j <= to(i); j++) low[i] = Math.min(low[i], w[j]); for (let i = a; i < b; i++) { let t = 0; for (let j = from(i); j <= to(i); j++) t += low[j]; w[i] = t / (to(i) - from(i) + 1); }
 }
 /** Metres to the edge of the nearest road other than number `k`. */
 function apart(all: RoadPath[], k: number, x: number, y: number, cells: Map<string, [number, number][]>, C: number): number { let b = 99; for (let u = -1; u < 2; u++) for (let v = -1; v < 2; v++) for (const [q, i] of cells.get(`${Math.floor(x / C) + u}/${Math.floor(y / C) + v}`) ?? []) if (q !== k) b = Math.min(b, Math.hypot(all[q].x[i] - x, all[q].y[i] - y) - all[q].hw[i]); return b; }

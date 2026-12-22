@@ -36,7 +36,7 @@ export class Ground {
   };
   /** Finished ground level. `sink` lowers the ground beneath the paving so the road mesh covers it. */
   height(x: number, y: number, sink = 0): number {
-    const q = this.main.cell(x, y); if (q >= 0 && this.main.road[q] >= 0) { const i = this.main.at[q], n = nearest(this.road, x, y, i, this.nr), h = this.road.hw[n.i]; if (n.dist < h + 8) { const over = sink && n.dist < h + sink * 0.4 ? sink : 0; return this.surface.height(x, y, i) - over; } }
+    const q = this.main.cell(x, y); if (q >= 0 && this.main.road[q] >= 0) { const i = this.main.at[q], n = nearest(this.road, x, y, i, this.nr), h = this.road.hw[n.i]; if (n.dist < h + 8) { const over = !sink ? 0 : n.dist < h + sink * 0.4 ? sink : this.sideEdge(x, y) < 0.1 ? sink * 0.8 : 0; return this.surface.height(x, y, i) - over; } }
     if (sink) { const s = this.sides.cell(x, y); if (s >= 0 && this.sides.road[s] >= 0) { const r = this.sides.roads[this.sides.road[s]], n = nearest(r, x, y, this.sides.at[s], this.nr); if (n.dist < r.hw[n.i] + 0.1) return this.base(x, y) - sink * 0.8; } }
     return this.base(x, y);
   }
