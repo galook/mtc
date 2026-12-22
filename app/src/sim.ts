@@ -3,6 +3,7 @@ import { Bike, D, type Controls } from './physics/bike';
 import type { Conditions } from './physics/conditions';
 import { r1200gs, type BikeParams } from './physics/params';
 import { Ragdoll, ridingJoints } from './ride/body';
+import type { Ridden } from './ride/ride';
 import { Barrier, type Solids } from './ride/solids';
 import { RUB, Wreck, type Rub } from './ride/wreck';
 import { findCorner, nearest, type RoadPath } from './world/road';
@@ -11,6 +12,8 @@ import { RoadSurface, type HeightFn } from './world/surface';
 /** Keys are on or off; this builds the push up and lets it go the way hands would. */
 export const keyPush = (now: number, want: number, dt: number) => { const up = want * now >= 0 && Math.abs(want) > Math.abs(now), r = dt * (up ? 3 : 5); return now + Math.max(-r, Math.min(r, want - now)); };
 export type Mode = 'auto' | 'assist' | 'raw';
+/** How much is ridden: from a little before the chosen bend to just after it, or all of the road that is built. */
+export type Extent = 'bend' | 'road';
 export type Outcome = 'riding' | 'made it' | 'low-side: front tyre let go' | 'low-side: rear tyre let go' | 'high-side' | 'grounded a hard part and fell' | 'ran off the road' | 'stopped' | 'fell';
 export interface PlayerInput { steer: number; throttle: number; brake: number; rear: number; hang: number }
 export interface Sample { t: number; s: number; d: number; v: number; lean: number; tq: number; steer: number; useF: number; useR: number; fzF: number; fzR: number; ax: number; ay: number; peak: number; thr: number; brk: number; scr: number; gear: number; rpm: number; pose: Float32Array; body: Float32Array | null; /** Loose parts, see PN in ride/wreck.ts */ bits: Float32Array | null; /** Everything rubbing on the ground */ rubs: Rub[] }
@@ -29,12 +32,13 @@ export function applyConditions(c: Conditions): BikeParams {
 
 export class Simulation {
   bike!: Bike; surface: RoadSurface; line!: Line; auto!: Autopilot; corner; controls: Controls = { steer: 0, throttle: 0, brakeF: 0, brakeR: 0, hang: 0 };
+  /** Takes effect at the next reset */ extent: Extent = 'bend'; /** Road sample where the ride counts as done */ finishIndex = 0; /** Seconds shown after that, while the bike is still up */ tail = 2.5;
   mode: Mode = 'auto'; input: PlayerInput = { steer: 0, throttle: 0, brake: 0, rear: 0, hang: 0 };
   outcome: Outcome = 'riding'; cause = ''; down = false; time = 0; samples: Sample[] = []; startIndex = 0; crashAt = -1; maxLean = 0; minGrip = 1; apexSpeed = 0;
   doll: Ragdoll | null = null; wreck: Wreck | null = null;
   /** Rails, stones and trees; without them the ground beside the road is empty */ solids: Solids | null = null; private barrier: Barrier | null = null;
   private acc = 0; private recAt = 0; private slipF = 0; private slipR = 0; private fired = 0; private prevLean = 0; private gustT = 0; private offT = 0; private reachedEnd = false; private slideSide = 0; private pull = 0;
-  constructor(public road: RoadPath, ground: HeightFn, public c: Conditions, cornerAt: number) {
+  constructor(public road: RoadPath, ground: HeightFn, public c: Conditions, public cornerAt: number) {
     this.corner = findCorner(road, cornerAt, 12); this.surface = new RoadSurface(road, ground, c); this.reset();
   }
   reset() {
@@ -44,14 +48,26 @@ export class Simulation {
     // set off about 110 m before the bend, from a spot where the road is nearly straight
     const ds = this.road.ds, L = this.line, st = this.corner.start, clear = Math.round(12 / ds); let bi = Math.max(4, st - Math.round(60 / ds)), bs = 1e9;
     for (let i = Math.max(4, st - Math.round(190 / ds)); i <= st - Math.round(22 / ds); i++) { let a = 0; for (let k = 0; k <= clear; k++) a = Math.max(a, Math.abs(L.k[i + k]) * L.v[i + k] ** 2); const far = (st - i) * ds, q = a + Math.abs(far - 110) * 0.006 + Math.max(0, 50 - far) * 0.03; if (q < bs) { bs = q; bi = i; } }
+    this.finishIndex = Math.min(this.corner.end + 12, this.road.n - 5); this.tail = 2.5;
+    if (this.extent === 'road') {
+      // Set off where the road is straight, close to its beginning but with road behind the bike for the camera. Stop with room for the last second.
+      const lo = Math.round(14 / ds); bs = 1e9; let far = bi;
+      for (let i = lo; i <= Math.min(bi, lo + Math.round(120 / ds)); i++) { let a = 0; for (let k = 0; k <= clear; k++) a = Math.max(a, Math.abs(L.k[i + k]) * L.v[i + k] ** 2); const q = a + (i - lo) * ds * 0.012; if (q < bs) { bs = q; far = i; } }
+      bi = far; this.finishIndex = Math.max(this.finishIndex, this.road.n - Math.round(32 / ds)); this.tail = 1;
+    }
     this.startIndex = bi; const v0 = Math.min(L.v[bi], Math.sqrt(0.9 / Math.max(1e-5, ...Array.from(L.k.slice(bi, bi + clear), Math.abs)))); for (let i = bi; i < L.n; i++) { const m = Math.sqrt(v0 * v0 + 2 * 2.4 * (i - bi) * ds); if (m >= L.v[i]) break; L.v[i] = m; }
     const i = this.startIndex, l = this.line, z = this.surface.height(l.x[i], l.y[i]), r = this.road, pitch = Math.atan2(r.z[Math.min(r.n - 1, i + 2)] - r.z[Math.max(0, i - 2)], 4 * r.ds);
     b.reset(l.x[i], l.y[i], z, l.hdg[i], l.v[i], pitch); this.auto.reset(b); this.auto.at(i); this.surface.at(i);
-    this.outcome = 'riding'; this.cause = ''; this.down = false; this.doll = this.wreck = null; this.time = 0; this.samples = []; this.acc = this.recAt = this.slipF = this.slipR = this.fired = this.offT = 0; this.crashAt = -1; this.maxLean = 0; this.minGrip = 1; this.reachedEnd = false; this.apexSpeed = l.v[this.corner.apex]; this.prevLean = 0; this.slideSide = this.pull = 0;
+    this.outcome = 'riding'; this.cause = ''; this.down = false; this.doll = this.wreck = null; this.time = 0; this.samples = []; this.acc = this.recAt = this.slipF = this.slipR = this.fired = this.offT = 0; this.crashAt = -1; this.maxLean = 0; this.minGrip = 1; this.reachedEnd = false; this.apexSpeed = l.v[this.corner.apex]; this.prevLean = 0; this.slideSide = this.pull = this.gustT = 0;
     this.controls = { steer: 0, throttle: 0, brakeF: 0, brakeR: 0, hang: 0 };
   }
   /** Ground height for things that have come off. Looks near the last answer first, and everywhere once that is off the road. */
   private footing() { const at = { i: 0, t: 0, d: 0, dist: 0 }, r = this.road; let hint = this.auto.near.i; return (x: number, y: number) => { let n = nearest(r, x, y, hint, at); if (n.dist > r.hw[n.i]) n = nearest(r, x, y, -1, at); hint = n.i; return this.surface.height(x, y, hint); }; }
+  /** Takes over a ride that was worked out elsewhere, as if it had been ridden here. */
+  adopt(r: Ridden) {
+    this.mode = 'auto'; this.extent = r.extent; this.samples = r.samples; this.outcome = r.outcome; this.cause = r.cause; this.down = r.down; this.time = r.time; this.crashAt = r.crashAt; this.maxLean = r.maxLean; this.apexSpeed = r.apexSpeed;
+    this.startIndex = r.startIndex; this.finishIndex = r.finishIndex; this.tail = r.tail; this.line = r.line; this.reachedEnd = r.outcome === 'made it'; this.doll = null; this.wreck = r.wreck && Object.assign(Object.create(Wreck.prototype) as Wreck, r.wreck);
+  }
   get station() { return (this.auto.near.i + this.auto.near.t) * this.road.ds; }
 
   advance(dtReal: number) { this.acc += Math.min(0.06, dtReal); const h = 0.001; while (this.acc >= h) { this.tick(h); this.acc -= h; } }
@@ -113,7 +129,7 @@ export class Simulation {
         else { this.outcome = 'fell'; this.cause = 'The bike leaned past the point where the tyres could hold it.'; }
       } else if (this.offT > 0.9 && this.outcome === 'riding') { this.outcome = 'ran off the road'; this.cause = `Ran out of road at ${(b.speed * 3.6).toFixed(0)} km/h: the corner needed more lean than the bike had.`; }
       else if (b.speed < 1.6 && this.time > 1) { this.outcome = this.outcome === 'riding' ? 'stopped' : this.outcome; this.down = false; b.u.fill(0); }
-      if (!this.reachedEnd && this.auto.near.i > Math.min(this.corner.end + 12, this.road.n - 5) && this.outcome === 'riding') { this.reachedEnd = true; this.outcome = 'made it'; this.cause = ''; }
+      if (!this.reachedEnd && this.auto.near.i > this.finishIndex && this.outcome === 'riding') { this.reachedEnd = true; this.outcome = 'made it'; this.cause = ''; }
     }
     this.prevLean = lean;
   }

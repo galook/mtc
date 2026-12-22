@@ -1,10 +1,11 @@
 import { headingsAndCurvature, movingAverage, nearest, smooth, type Nearest, type RoadPath } from '../world/road';
 import { G, type Bike, type Controls } from './bike';
+import { roughness } from '../world/surface';
 import { gripOf, tyreFactor, type Conditions } from './conditions';
 import { LeanController, leanFor } from './rider';
 
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
-export interface Line { n: number; x: Float64Array; y: Float64Array; hdg: Float64Array; k: Float64Array; off: Float64Array; v: Float64Array; /** grip the rider expects from this surface */ mu: number }
+export interface Line { n: number; x: Float64Array; y: Float64Array; hdg: Float64Array; k: Float64Array; off: Float64Array; v: Float64Array; /** Metres along the line to the next sample: more than along the road where the line runs round the outside of a bend, less on the inside */ step: Float64Array; /** grip the rider expects from this surface */ mu: number }
 
 /** Where in the lane the rider aims: wide on the way in, close at the apex, wide on the way out. */
 export function planLine(road: RoadPath, c: Conditions, corner: { start: number; end: number }): Line {
@@ -16,11 +17,13 @@ export function planLine(road: RoadPath, c: Conditions, corner: { start: number;
   const o = smooth(off, 700, 2), x = new Float64Array(n), y = new Float64Array(n);
   for (let i = 0; i < n; i++) { x[i] = road.x[i] - Math.sin(road.hdg[i]) * o[i]; y[i] = road.y[i] + Math.cos(road.hdg[i]) * o[i]; }
   const g = headingsAndCurvature(x, y), k = movingAverage(movingAverage(g.k, 2), 2), v = new Float64Array(n);
+  const step = Float64Array.from({ length: n }, (_, i) => (i < n - 1 ? Math.max(0.1, Math.hypot(x[i + 1] - x[i], y[i + 1] - y[i])) : road.ds));
   // speed: hold the lean limit through bends, then make the approach and exit physically possible
   // The lean a rider uses is capped by what the surface can hold, with a margin, and by how tight the bend is:
   // at walking pace nobody leans as far as at 50 km/h.
   const lim = (c.maxLean * Math.PI) / 180, wet = Math.min(1, c.water / 0.4), mu = gripOf(c.surface, c, 10, tyreFactor(c, wet), wet)[0], hold = 0.55 * mu, leanAt = (k: number) => Math.min(Math.tan(lim * 0.87) * (0.62 + 0.38 * clamp((1 / Math.max(1e-4, Math.abs(k)) - 4) / 9, 0, 1)), hold) * G;
-  const cruise = 22;
+  // On a rough surface the wheels skip long before the tyres run out of grip. The bounce grows with speed, so the rider goes slower there.
+  const cruise = Math.min(22, Math.max(31 / Math.max(0.1, roughness(c)), c.cornerSpeed / 3.6));
   for (let i = 0; i < n; i++) v[i] = Math.min(cruise, Math.sqrt(leanAt(k[i]) / Math.max(1e-4, Math.abs(k[i]))));
   // quick left-right changes: leave time to roll the bike over, more of it when the road is slippery
   const w = Math.max(1, Math.round(6 / road.ds)), roll = 0.75 * Math.min(1, mu / 1.1); for (let i = w; i < n - w; i++) { const dk = Math.abs(k[i + w] - k[i - w]); if (dk > 1e-4) v[i] = Math.max(3.6, Math.min(v[i], Math.cbrt((roll * G * 2 * w * road.ds) / dk))); else v[i] = Math.max(3.6, v[i]); }
@@ -29,7 +32,7 @@ export function planLine(road: RoadPath, c: Conditions, corner: { start: number;
   const acc = 2.6; for (let i = n - 2; i >= 0; i--) { const A = 0.6 * mu * G, lat = Math.min(A * 0.95, v[i + 1] ** 2 * Math.abs(k[i + 1])), up = (road.z[i + 1] - road.z[i]) / road.ds, dec = Math.max(0.25, Math.min(3.6, Math.sqrt(A * A - lat * lat) + Math.min(0, up) * G)); v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * dec * road.ds)); }
   for (let i = 1; i < n; i++) { const A = 0.62 * mu * G, lat = Math.min(A, v[i - 1] ** 2 * Math.abs(k[i])), up = (road.z[i] - road.z[i - 1]) / road.ds, a = Math.max(0.35, Math.min(acc, 0.6 * Math.sqrt(A * A - lat * lat) - Math.max(0, up) * G)); v[i] = Math.min(v[i], Math.sqrt(v[i - 1] ** 2 + 2 * a * road.ds)); }
   if (c.cornerSpeed > 0) for (let i = Math.max(0, corner.start - 3); i <= Math.min(n - 1, corner.end); i++) v[i] = c.cornerSpeed / 3.6;
-  return { n, x, y, hdg: g.hdg, k, off: o, v, mu };
+  return { n, x, y, hdg: g.hdg, k, off: o, v, step, mu };
 }
 
 /** Follows a line with lean and holds a speed plan. Everything goes through the real controls. */
@@ -77,7 +80,7 @@ export class Autopilot {
   update(b: Bike, dt: number, out: Controls) {
     this.target = this.steerTarget(b, dt);
     out.steer = this.lean.update(b, this.target, dt);
-    const l = this.line, i = Math.min(l.n - 2, this.near.i + Math.round(b.speed * 0.25)), s = this.speedControls(b, dt, Math.min(l.v[i], l.v[this.near.i] + 0.25), (l.v[i + 1] ** 2 - l.v[i] ** 2) / 2);
+    const l = this.line, i = Math.min(l.n - 2, this.near.i + Math.round(b.speed * 0.25)), s = this.speedControls(b, dt, Math.min(l.v[i], l.v[this.near.i] + 0.25), (l.v[i + 1] ** 2 - l.v[i] ** 2) / (2 * l.step[i]));
     out.throttle = s.throttle; out.brakeF = s.brakeF; out.brakeR = s.brakeR;
     const kk = l.k[Math.min(l.n - 1, this.near.i + Math.round(b.speed * 0.6))];
     out.hang = clamp(kk * 25, -1, 1) * this.c.hang;
