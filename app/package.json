@@ -2,10 +2,14 @@
   "name": "turn-sim",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
   "scripts": {
     "dev": "vite --port 5199 --strictPort",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 5200 --strictPort",
+    "start": "node server/serve.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "cards": "bun tools/cards.ts"
@@ -14,6 +18,7 @@
     "@fontsource/barlow": "^5.3.1",
     "@fontsource/barlow-semi-condensed": "^5.3.1",
     "@mapbox/vector-tile": "^3.0.0",
+    "geotiff": "^3.0.5",
     "maplibre-gl": "^6.23.1",
     "pbf": "^5.2.1",
     "three": "^0.188.0"
@@ -21,7 +26,6 @@
   "devDependencies": {
     "@types/node": "^26.6.12",
     "@types/three": "^0.188.0",
-    "geotiff": "^3.0.5",
     "ml-matrix": "^6.15.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",

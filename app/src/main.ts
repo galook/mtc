@@ -10,6 +10,8 @@ import { recent } from './app/recent';
 import { ResultCard } from './app/result';
 import { overRoad } from './app/results';
 import { Telemetry, toRun } from './app/telemetry';
+import { keepAddress, linkedConditions, readLink, writeLink, type Bend, type Linked } from './app/link';
+import { paintIn, pickPaint, Share } from './app/share';
 import { canDraw, lighten, noGraphics } from './app/support';
 import { told } from './app/told';
 import { Touch } from './app/touch';
@@ -70,15 +72,35 @@ let dash: Dash | null = null; /** The view to go back to after the replay from t
 const icons = () => { playB.replaceChildren(icon(playing ? 'pause' : 'play')); playB.setAttribute('aria-label', playing ? 'Pause' : 'Play'); playB.disabled = live; time.disabled = live; }, setCam = (v: CamMode) => { before = null; cam.set(v); lines(v !== 'chase' && v !== 'rider'); if (cams) { cams.mode = v; cams.yaw = 0; cams.cut(); } }, panels = () => { ride.classList.toggle('bare'); fit(); };
 const fit = () => { const b = stage.getBoundingClientRect(); if (b.width > 10) view.size(Math.round(b.width), Math.round(b.height), dpr); }; let dpr = Math.min(devicePixelRatio, 1.5); new ResizeObserver(() => booted && place && fit()).observe(stage);
 
-async function open(la: number, lo: number, hint?: Hint) {
+async function open(la: number, lo: number, hint?: Hint, linked?: Linked) {
   if (busy) return; busy = true;
   const say = building.start(la, lo, hint);
   try {
     const [p] = await Promise.all([loadPlace(la, lo, say, hint), boot()]); place = p; flip = false; c.surface = p.surface; c.traffic = p.traffic; c.patches = []; tele.forget(); ride.hidden = false; picker.close(); fit(); build(); await view.build(p, worldC(), say); cams = new Cameras(view.cam, (x, y) => view.ground.height(x, y)); cams.inside = walls(p); cams.mode = cam.el.querySelector<HTMLElement>('[aria-checked=true]')!.dataset.v as CamMode;
-    credit.textContent = p.credit.join(' · '); history.replaceState(null, '', `#${la.toFixed(5)},${lo.toFixed(5)}${hint ? `,${Math.round(hint.from * 57.2958)},${Math.round(hint.to * 57.2958)}` : ''}`); build(); await begin(); canvas.focus();
+    bend = { lat: la, lon: lo, hint };
+    share.close();
+    if (linked) await restore(linked);
+    credit.textContent = p.credit.join(' · '); build(); await begin(); canvas.focus();
     recent.add(p, la, lo, hint);
   } catch (e) { console.error(e); picker.open(); picker.say(told(e), true); ride.hidden = true; place = null; } finally { busy = false; loading.hidden = true; }
+  address();
 }
+
+// ---- sharing: the address holds the bend and every setting that was changed
+let bend: Bend | null = null;
+const link = () => (bend && place && !busy && !ride.hidden ? writeLink({ ...bend, c, back: flip, paint: paintIn(panel.el), view: before ?? cams?.mode ?? 'chase', who: mode, extent }, place) : null);
+const address = keepAddress(link);
+const caption = () => { const k = sim!.corner, a = sim!.samples[between(sim!.samples, T).i]; return { place: place!.name, turn: `${Math.round(k.angle * 57.3)}° ${k.left ? 'left' : 'right'}, ${Math.round(k.radius)} m radius`, speed: a.v * 3.6, lean: a.lean * 57.3, credit: place!.credit.join(' · ') }; };
+const share = new Share({ canvas, link, caption, pause: (on) => { if (live && !touch.wait(on)) playing = !on; }, replay: () => { if (live || !sim?.samples.length) return 0; seek(0); playing = true; icons(); return end() / rate; }, playing: () => playing });
+dock.lastElementChild!.append(share.button); layout.over.append(share.el); // not in the dock, which fades out while a ride plays
+/** Puts back what a link holds, once its road is there. */
+async function restore(l: Linked) {
+  Object.assign(c, linkedConditions(l, place!)); flip = l.back; mode = l.who; who.set(mode); extent = l.extent; how.set(extent); setCam(l.view); pickPaint(panel.el, l.paint);
+  build(); await view.apply(worldC());
+}
+// a link pasted into the address of an open page, which may still be busy building another bend
+addEventListener('hashchange', () => { const l = readLink(location.hash), go = () => { if (busy) setTimeout(go, 200); else open(l!.lat, l!.lon, l!.hint, l!); }; if (l) go(); });
+
 function toMap() { ride.hidden = true; playing = false; live = false; picker.open(place ? [place.frame.lat, place.frame.lon] : undefined); history.replaceState(null, '', '#'); }
 
 /** The road as ridden: patches in the panel are measured from the start of the bend, the physics and the ground use road stations. */
@@ -184,6 +206,7 @@ function frame(now: number) {
   if (held) playing = was;
   coach.frame(T, dt, live, rate);
   show(dt); view.render();
+  share.frame();
   recent.pass(canvas, rig.at);
   layout.update({ playing, live: live || waiting, t: T, sim });
   path.upTo(layout.shown);
@@ -196,5 +219,5 @@ if (!canDraw()) noGraphics();
 view.r.init().catch(noGraphics);
 boot().then(() => lighten(view), () => {});
 boot().then(() => view.r.setAnimationLoop(frame)).catch((e) => { picker.say('This browser cannot start 3D graphics (it needs WebGPU or WebGL 2).', true); console.error(e); });
-const from = location.hash.slice(1).split(',').map(Number); if ((from.length === 2 || from.length === 4) && from.every(Number.isFinite)) open(from[0], from[1], from.length === 4 ? { from: from[2] / 57.2958, to: from[3] / 57.2958 } : undefined); else picker.open();
+const linked = readLink(location.hash); if (linked) open(linked.lat, linked.lon, linked.hint, linked); else picker.open();
 if (import.meta.env.DEV) Object.assign(window as any, { app: { view, picker, rig, c, tele, panel, setCam, begin, changed, seek, open, layout, get sim() { return sim; }, get T() { return T; }, get dpr() { return dpr; }, pause: () => { playing = false; icons(); }, play: () => { playing = true; icons(); }, build, coach, keep: () => (tele as any).keep.click(), mode: (m: Mode) => { who.set(m); mode = m; begin(); }, frame: () => { show(1 / 60); view.render(); } } });

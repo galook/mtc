@@ -126,6 +126,8 @@ export class Touch {
   begin(input: PlayerInput, mode: Mode) {
     if (this.shared !== input) { share(input, this.input); this.shared = input; } this.mode = mode; if (this.on) this.set(mode === 'auto' ? 'off' : this.open ? 'rest' : 'ready');
   }
+  /** Something over the picture wants the ride to stand still, or has gone again. False when nobody rides by touch. */
+  wait(on: boolean) { if (this.state === 'off') return false; this.set(on ? 'rest' : 'ready'); return true; }
   private get open() { return /\bopen-(left|right)\b/.test(this.p.ride.className); }
   /** Once per frame: whether the user is in control. Opening the settings stops the ride until they close. */
   frame(riding: boolean) {
