@@ -1,16 +1,16 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, readdir, symlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { request, type IncomingMessage, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { sweep } from '../server/cache';
 import { Budget, visitor, type Allowance, type Handler, type Kind } from '../server/limits';
 import { listed, publicRules, reach } from '../server/reach';
 import { site } from '../server/site';
 
-const folder = () => mkdtemp(join(tmpdir(), 'turn-sim-')), open: Server[] = []; afterEach(() => { for (const s of open.splice(0)) { s.closeAllConnections(); s.close(); } vi.unstubAllGlobals(); });
+const folders: string[] = [], folder = async () => { const d = await mkdtemp(join(tmpdir(), 'turn-sim-')); folders.push(d); return d; }, open: Server[] = []; afterAll(async () => { for (const d of folders) await rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); }); afterEach(() => { for (const s of open.splice(0)) { s.closeAllConnections(); s.close(); } vi.unstubAllGlobals(); });
 const roomy: Allowance = { burst: 1000, perSecond: 1000, together: 100, waiting: 100 }, allow = (o: Partial<Record<Kind, Partial<Allowance>>> = {}) => Object.fromEntries((['tile', 'osm', 'search', 'canopy'] as Kind[]).map((k) => [k, { ...roomy, ...o[k] }])) as Record<Kind, Allowance>;
 /** A server with a tiny page and made-up map services. */
 async function start(handler: Handler, o: { allow?: Record<Kind, Allowance>; deadline?: number; ipHeader?: string } = {}) {

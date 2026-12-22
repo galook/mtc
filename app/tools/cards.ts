@@ -26,6 +26,7 @@ try {
   }
   // written at the end, because a dev server that is running reloads its page for every new file
   await writeFile(new URL('shapes.json', OUT), `[\n${shapes.map((b) => JSON.stringify(b)).join(',\n')}\n]\n`); if (pictures.length) await writeFile(new URL('credits.json', OUT), `${JSON.stringify([...credit].sort(), null, 2)}\n`);
-} finally { await page.close(); for (const [id, data] of pictures) await writeFile(new URL(`${id}.webp`, OUT), data); }
+} finally { for (const [id, data] of pictures) await writeFile(new URL(`${id}.webp`, OUT), data); await page.close(); }
 console.log(`Made ${some.length} shape${some.length === 1 ? '' : 's'}${pictures.length ? ` and ${pictures.length} picture${pictures.length === 1 ? '' : 's'}, ${Math.round(pictures.reduce((a, [, d]) => a + d.length, 0) / 1024)} kB` : ''}.`);
-if (missed.length) { console.log(`Not made: ${missed.join(', ')}. What was there before stays, and a card without a picture shows its shape.`); process.exitCode = 1; }
+if (missed.length) { console.log(`Not made: ${missed.join(', ')}. What was there before stays, and a card without a picture shows its shape.`); }
+process.exit(missed.length ? 1 : 0); // the server is still open
