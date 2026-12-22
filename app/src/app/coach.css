@@ -1,20 +1,20 @@
 /* What the coach puts over the picture. Its three colours are the ones of the line on the road, see render/markers.ts. */
-.stage > .cue { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); }
+:is(.stage, .over) > .cue { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); }
 .cue { width: 280px; padding: 12px 16px; border-radius: 12px; background: rgb(15 15 16 / .82); display: grid; gap: 8px; pointer-events: none; font-variant-numeric: tabular-nums; }
 .cue .ask { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: #f4f1e8; white-space: nowrap; } .cue .ask b { font: 500 28px/32px 'Barlow Semi Condensed', Barlow, sans-serif; } .cue .ask span { font-size: 15px; }
 .cue .ask[data-act=brake], .cue .ask[data-act=soon] { color: #ff8b7d; } .cue .ask[data-act=throttle] { color: #63dc93; }
 .cue em { height: 6px; border-radius: 3px; background: rgb(237 237 237 / .16); overflow: hidden; } .cue em i { display: block; height: 100%; background: #ff4a3a; transform-origin: 0 0; transform: scaleX(0); } .cue small { color: var(--ink2); } .cue small:empty { display: none; }
 
-.stage > .ready { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); }
+:is(.stage, .over) > .ready { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); }
 .ready { width: 320px; padding: 20px; border-radius: 16px; background: rgb(15 15 16 / .82); display: grid; gap: 12px; justify-items: center; text-align: center; } .ready p:empty, .ready .count:empty { display: none; } .ready p { color: var(--ink2); text-wrap: balance; }
-.how-to { display: grid; gap: 12px; width: 100%; } .how-to small { margin-top: -4px; } .counting .how-to { display: none; } .stage > .ready.counting { background: none; } .counting p { color: #fff; text-shadow: 0 0 6px #000, 0 0 2px #000; }
+.how-to { display: grid; gap: 12px; width: 100%; } .how-to small { margin-top: -4px; } .counting .how-to { display: none; } :is(.stage, .over) > .ready.counting { background: none; } .counting p { color: #fff; text-shadow: 0 0 6px #000, 0 0 2px #000; }
 .count { font: 500 96px/96px 'Barlow Semi Condensed', Barlow, sans-serif; color: #fff; text-shadow: 0 0 16px rgb(0 0 0 / .7); }
 .keys { grid-template-columns: auto 1fr; gap: 8px 16px; font-size: 14px; } .keys dt { gap: 4px; justify-content: flex-end; } .keys dd { text-align: left; } kbd { font: 500 13px/22px Barlow, system-ui, sans-serif; min-width: 24px; padding: 0 6px; border-radius: 6px; background: #39393e; color: var(--ink); text-align: center; }
 
-.stage > .advice { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); width: min(420px, calc(100% - 32px)); padding: 16px; border-radius: 12px; background: rgb(15 15 16 / .86); justify-items: start; }
-.advice { display: grid; gap: 8px; } .advice p:empty { display: none; } .advice .times { font-weight: 500; font-variant-numeric: tabular-nums; } .advice button { display: none; } .stage > .advice button { display: inline-flex; margin-top: 4px; }
+:is(.stage, .over) > .advice { position: absolute; left: 50%; top: 16px; transform: translateX(-50%); width: min(420px, calc(100% - 32px)); padding: 16px; border-radius: 12px; background: rgb(15 15 16 / .86); justify-items: start; }
+.advice { display: grid; gap: 8px; } .advice p:empty { display: none; } .advice .times { font-weight: 500; font-variant-numeric: tabular-nums; } .advice button { display: none; } :is(.stage, .over) > .advice button { display: inline-flex; margin-top: 4px; }
 .coach .seg button:disabled { color: var(--ink3); background: none; opacity: .6; }
 /* beside or below the speedometer when there is no room between it and the edge */
-@container (max-width: 860px) { .stage > .advice { top: 204px; } }
-@container (max-width: 700px) { .stage > .cue { left: auto; right: 16px; transform: none; width: 244px; } .cue .ask b { font-size: 22px; } }
-@container (max-width: 480px) { .stage > .cue { right: 8px; width: calc(100% - 184px); padding: 8px 12px; } .cue .ask { display: grid; gap: 0; } }
+@container (max-width: 860px) { :is(.stage, .over) > .advice { top: 204px; } }
+@container (max-width: 700px) { :is(.stage, .over) > .cue { left: auto; right: 16px; transform: none; width: 244px; } .cue .ask b { font-size: 22px; } }
+@container (max-width: 480px) { :is(.stage, .over) > .cue { right: 8px; width: calc(100% - 184px); padding: 8px 12px; } .cue .ask { display: grid; gap: 0; } }

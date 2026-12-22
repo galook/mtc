@@ -13,7 +13,7 @@ export class Shadow {
   sim: Simulation; done = false; private tail = 0;
   constructor(of: Simulation) {
     // the speed set for the computer's own rides is not the rider's choice, so it is left out
-    this.sim = new Simulation(of.road, of.surface.ground, { ...of.c, cornerSpeed: 0 }, of.corner.apex); this.sim.corner = of.corner; this.sim.solids = of.solids; this.sim.mode = 'auto'; this.sim.reset();
+    this.sim = new Simulation(of.road, of.surface.ground, { ...of.c, cornerSpeed: 0 }, of.corner.apex); this.sim.corner = of.corner; Object.assign(this.sim, { extent: (of as { extent?: string }).extent }); /* how much of the road is ridden, where that can be chosen */ this.sim.solids = of.solids; this.sim.mode = 'auto'; this.sim.reset();
   }
   get track(): Moment[] { return this.sim.samples; }
   get fell() { return this.sim.down; }
