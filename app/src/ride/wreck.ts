@@ -96,6 +96,8 @@ export class Wreck {
   private spray(t: number, x: ArrayLike<number>, vx: number, vy: number, kind: ShardKind, n: number, lift: number) {
     for (let i = 0; i < n && this.shards.length < MAX; i++) { const f = 0.25 + this.rnd() * 0.75, s = kind === 'dirt' ? 0.02 + this.rnd() ** 2 * 0.055 : kind === 'stone' ? 0.008 + this.rnd() * 0.014 : 0.012 + this.rnd() ** 2 * 0.04; this.shard(t, x[0] + this.pm(0.08), x[1] + this.pm(0.08), x[2] + 0.02 + this.rnd() * 0.06, vx * f + this.pm(1.5), vy * f + this.pm(1.5), 0.4 + this.rnd() * 1.5 * lift, kind, s); }
   }
+  /** Nothing that broke off is still moving near any of these places. A mirror bouncing on down a mountainside is out of the picture. */
+  calm(near: ArrayLike<number>[]) { return this.bodies.every((q) => !q.off || q.still > 0.25 || near.every((c) => Math.hypot(q.p[0] - c[0], q.p[1] - c[1]) > 25)); }
   /** Follow one chip through its hops until it lies still. */
   private shard(t0: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, kind: ShardKind, size: number) {
     const path: number[] = [], rest = size * 0.35, soft = this.soft(x, y); let t = t0, g = this.ground(x, y) + rest; if (z < g) z = g;

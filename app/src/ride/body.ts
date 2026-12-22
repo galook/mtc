@@ -1,4 +1,5 @@
 import { L, type Bike } from '../physics/bike';
+import { depths, limit, LIMITS, soften, stir, tame } from './joints';
 import { inside, type Solid, type Solids } from './solids';
 import { RUB, type Rub } from './wreck';
 
@@ -41,12 +42,14 @@ const STICKS: Stick[] = (() => {
   for (const o of [5, 11]) { fix(2, o); fix(3, o); s.push([o, o + 1, LEN.upper, 0], [o + 1, o + 2, LEN.fore, 0], [o + 3, o + 4, LEN.thigh, 0], [o + 4, o + 5, LEN.shin, 0]); fix(0, o + 3); fix(1, o + 3); min(o, o + 2, 0.22); min(o + 3, o + 5, 0.36); min(2, o + 4, 0.36); min(4, o, D0(4, o) * 0.72); min(2, o + 2, 0.24); min(0, o + 5, 0.42); }
   fix(5, 11); fix(8, 14); min(5, 14, D0(5, 14) * 0.88); min(11, 8, D0(11, 8) * 0.88); min(9, 15, 0.16); min(10, 16, 0.14); return s;
 })();
+/** Pull every bone back to its length once. */
+function bones(x: Float64Array) { for (const [a, c, l, kind] of STICKS) { const p = a * 3, q = c * 3, dx = x[q] - x[p], dy = x[q + 1] - x[p + 1], dz = x[q + 2] - x[p + 2], d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6; if (kind && d >= l) continue; const k = ((d - l) / d) * 0.5; x[p] += dx * k; x[p + 1] += dy * k; x[p + 2] += dz * k; x[q] -= dx * k; x[q + 1] -= dy * k; x[q + 2] -= dz * k; } }
 const RAD = [0.14, 0.13, 0.14, 0.09, 0.13, 0.08, 0.06, 0.05, 0.11, 0.075, 0.07, 0.08, 0.06, 0.05, 0.11, 0.075, 0.07];
 
 /** The rider after coming off: joints held by fixed-length bones, sliding on the road with cloth-on-asphalt friction. */
 export class Ragdoll {
   /** Things by the road that stop the rider too */ solids: Solids | null = null; private near = new Set<Solid>(); private at = [1e9, 1e9];
-  x: Float64Array; private o: Float64Array; private acc = 0; still = 0;
+  x: Float64Array; private o: Float64Array; private fix = new Float64Array(NJ * 3); private deep = new Float64Array(LIMITS); private acc = 0; /** Seconds since any part of the body last moved. */ still = 0;
   constructor(x: Float64Array, b: Bike, private height: (x: number, y: number) => number, thrown: boolean, private mu: number) {
     this.x = x; this.o = new Float64Array(x.length); const h = 0.002, u = b.u;
     for (let i = 0; i < NJ; i++) { const rx = x[i * 3] - b.pos[0], ry = x[i * 3 + 1] - b.pos[1], rz = x[i * 3 + 2] - b.pos[2]; let vx = u[0] + u[4] * rz - u[5] * ry, vy = u[1] + u[5] * rx - u[3] * rz, vz = u[2] + u[3] * ry - u[4] * rx; if (thrown) vz += 1.6 + rz; this.o[i * 3] = x[i * 3] - vx * h; this.o[i * 3 + 1] = x[i * 3 + 1] - vy * h; this.o[i * 3 + 2] = x[i * 3 + 2] - vz * h; }
@@ -55,8 +58,11 @@ export class Ragdoll {
   rubs(out: Rub[], soft: (x: number, y: number) => boolean) { const { x, o } = this; for (const i of [J.pelvis, J.chest, J.top, J.knL, J.knR, J.elL, J.elR]) { const p = i * 3, vx = (x[p] - o[p]) / 0.002, vy = (x[p + 1] - o[p + 1]) / 0.002; if (Math.hypot(vx, vy) < 1.5) continue; const z = this.height(x[p], x[p + 1]); if (x[p + 2] - z < RAD[i] + 0.03) out.push({ k: RUB.rider + i, x: x[p], y: x[p + 1], z, vx, vy, gx: 0, gy: 0, force: 150, soft: soft(x[p], x[p + 1]), metal: false, up: 0 }); } }
   tick(dt: number, b: Bike) {
     this.acc += dt; const h = 0.002; if (this.acc < h) return; this.acc -= h; const { x, o } = this, R = b.R;
+    // A pose past a joint's limit is put right in the last step's position too, so that it never adds speed.
+    if (depths(x, this.deep).some((d) => d > 1e-4)) { const y = this.fix; y.set(x); for (let it = 0; it < 4; it++) { limit(y, 0.3, 0.001); bones(y); } for (let i = 0; i < NJ * 3; i++) { const d = Math.max(-0.004, Math.min(0.004, y[i] - x[i])); x[i] += d; o[i] += d; } depths(x, this.deep); }
     for (let i = 0; i < NJ * 3; i++) { const v = (x[i] - o[i]) * 0.9996; o[i] = x[i]; x[i] += v + (i % 3 === 2 ? -9.81 * h * h : 0); }
-    for (let it = 0; it < 7; it++) for (const [a, c, l, kind] of STICKS) { const p = a * 3, q = c * 3, dx = x[q] - x[p], dy = x[q + 1] - x[p + 1], dz = x[q + 2] - x[p + 2], d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6; if (kind && d >= l) continue; const k = ((d - l) / d) * 0.5; x[p] += dx * k; x[p + 1] += dy * k; x[p + 2] += dz * k; x[q] -= dx * k; x[q + 1] -= dy * k; x[q + 2] -= dz * k; }
+    const e = stir(x, o); for (let it = 0; it < 7; it++) { if (it % 2 === 0) limit(x, 0.5, 0.01, this.deep); bones(x); }
+    tame(x, o, e); soften(x, o, 0.03);
     if (this.solids) { if (Math.hypot(x[0] - this.at[0], x[1] - this.at[1]) > 1) { this.solids.near(x[0], x[1], this.near); this.at = [x[0], x[1]]; } if (this.near.size) for (let i = 0; i < NJ; i++) for (const s of this.near) { const p = i * 3, q = inside(s, x[p], x[p + 1], x[p + 2], RAD[i], x[0], x[1]); if (!q) continue; const e = Math.min(q.pen, 0.02); x[p] += q.nx * e; x[p + 1] += q.ny * e; const vx = x[p] - o[p], vy = x[p + 1] - o[p + 1], vn = vx * q.nx + vy * q.ny; o[p] = x[p] - (vx - q.nx * vn) * 0.985 - q.nx * vn * 0.1; o[p + 1] = x[p + 1] - (vy - q.ny * vn) * 0.985 - q.ny * vn * 0.1; } }
     for (let i = 0; i < NJ; i++) {
       const p = i * 3; // keep clear of the bike: treat it as a box around the engine and tank
@@ -67,5 +73,6 @@ export class Ragdoll {
       const tx = x[p] - o[p], ty = x[p + 1] - o[p + 1], tz = x[p + 2] - o[p + 2], vn = (tx * nx + ty * ny + tz) / n, sx = tx - (vn * nx) / n, sy = ty - (vn * ny) / n, sz = tz - vn / n, sl = Math.hypot(sx, sy, sz); if (sl > 1e-9) { const f = Math.min(1, (this.mu * push) / sl); x[p] -= sx * f; x[p + 1] -= sy * f; x[p + 2] -= sz * f; }
       if (vn > 0) { o[p] += (vn * nx) / n * 0.85; o[p + 1] += (vn * ny) / n * 0.85; o[p + 2] += (vn / n) * 0.85; } // little bounce
     }
+    let fast = 0; for (let p = 0; p < NJ * 3; p += 3) fast = Math.max(fast, Math.hypot(x[p] - o[p], x[p + 1] - o[p + 1], x[p + 2] - o[p + 2])); this.still = fast < 0.15 * h ? this.still + h : 0;
   }
 }
