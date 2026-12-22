@@ -20,7 +20,7 @@ function sweep(gr: Ground, from: number, to: number, side: number, out: number, 
 }
 
 export function roadside(place: Place, gr: Ground, corner: number): THREE.Group {
-  const G = new THREE.Group(), r = gr.road, a0 = Math.max(4, corner - 330), a1 = Math.min(r.n - 5, corner + 330), c = findCorner(r, corner);
+  const G = new THREE.Group(), r = gr.road, a0 = 4, a1 = r.n - 5, c = findCorner(r, corner);
   const drop = (i: number, sd: number) => { const e = r.hw[i], z = r.z[i], at = (q: number) => { const d = sd * (e + q); return gr.base(r.x[i] - Math.sin(r.hdg[i]) * d, r.y[i] + Math.cos(r.hdg[i]) * d); }; return Math.max(z - at(4), (z - at(7)) * 0.75); };
   const clear = (i: number, sd: number) => { const d = sd * (r.hw[i] + 0.9), x = r.x[i] - Math.sin(r.hdg[i]) * d, y = r.y[i] + Math.cos(r.hdg[i]) * d; return gr.sideEdge(x, y) > 0.8 && (gr.edge(x, y)?.e ?? 9) > 0.5; };
   const steel = new THREE.MeshStandardNodeMaterial({ color: 0xa9adb0, metalness: 0.85, roughness: 0.42, side: THREE.DoubleSide }), stone = new THREE.MeshStandardNodeMaterial({ color: 0x8f8a80, roughness: 0.95 }), white = new THREE.MeshStandardNodeMaterial({ color: 0xe9e9e6, roughness: 0.6 });

@@ -33,7 +33,7 @@ export function menu(label: string, seg: HTMLElement, name: string, keys = ''): 
 
 /** How long the computer's ride takes when nothing goes wrong. The timeline shows this much, or a short one would give a fall away. */
 export function fullTime(sim: Simulation): number {
-  const { v } = sim.line, { ds, n } = sim.road, stop = Math.min(sim.corner.end + 12, n - 5); let t = 2.5;
+  const { v } = sim.line, { ds, n } = sim.road, stop = Math.min(sim.finishIndex, n - 5); let t = sim.tail;
   for (let i = sim.startIndex; i < stop; i++) t += ds / Math.max(2, v[i]); return t;
 }
 
