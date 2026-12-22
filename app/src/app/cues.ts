@@ -13,13 +13,15 @@ export interface Cue { act: Act; to: number; dist: number; /** Share of the grip
 const DIP = 1.7;
 /** How long a person takes to act on what they see [s]. */
 const REACT = 0.3;
+/** How far above the plan a player may drift before being told to brake [m/s]. */
+const OVER = 1.6;
 /** Finds the braking points in the speed plan the computer rider follows, so they move with weather, surface, tyres and load. */
 export function zonesOf(l: Pick<Line, 'n' | 'v'>, start: number, ds: number): Zone[] {
   const V = l.v, out: Zone[] = []; let hi = start, lo = -1;
   const add = () => {
-    let from = lo; while (from > hi && V[from - 1] >= V[from] - 1e-9) from--;
-    // small steps on the way down belong to the same braking
-    from = hi; while (from < lo && V[from + 1] >= V[hi] - 0.35) from++;
+    // The plan often eases off a little before it really brakes. The braking point is the knee: where speed squared, which falls in a straight line under steady braking, first bulges out. Without a clear knee it is where the speed starts to fall.
+    const drop = V[hi] ** 2 - V[lo] ** 2, bulge = (i: number) => V[i] ** 2 - V[hi] ** 2 + (drop * (i - hi)) / Math.max(1, lo - hi); let from = hi, most = 0; for (let i = hi; i <= lo; i++) most = Math.max(most, bulge(i));
+    if (most > 0.12 * drop) while (bulge(from) < 0.85 * most) from++; else while (from < lo && V[from + 1] >= V[hi] - 0.35) from++;
     let at = from; while (at < lo && V[at] > V[lo] + 0.35) at++;
     let end = lo; while (end < l.n - 1 && V[end + 1] <= V[lo] + 0.35) end++;
     out.push({ from, at, end, v: V[lo], v0: V[from], dec: clamp((V[from] ** 2 - V[at] ** 2) / (2 * Math.max(1, at - from) * ds), 0.3, 6) });
@@ -50,6 +52,7 @@ export class Cues {
   /** `i` is the place on the line, `v` the speed and `slowing` how hard the bike is slowing down now [m/s2]. `letGo` is how fast the brakes come off once released [m/s3]. */
   private see(i: number, v: number, slowing: number, letGo = 6): Cue {
     const V = this.line.v, Z = this.zones, ds = this.ds, a = Math.max(0, slowing), over = a * REACT + (a * a) / (2 * letGo); while (this.k < Z.length && i > Z[this.k].end) { this.k++; this.braking = this.done = false; }
+    let to = Infinity; for (let q = 0; q <= 4; q++) to = Math.min(to, at(V, i + (v * 0.15 * q) / ds)); // the plan a moment ahead
     const z = Z[this.k], c = this.now, was = c.act, before = z && i < z.at + 2 / ds; c.zone = z ? this.k : -1; c.dist = Infinity; c.hard = 0;
     // braking for the next bend: from the braking point until the speed is there, less what the brakes still take off while a person reacts and the lever comes back
     if (before) {
@@ -58,11 +61,11 @@ export class Cues {
       if (this.braking && v <= z.v + 0.25 + over) { this.braking = false; this.done = true; }
       if (this.braking) { c.act = 'brake'; c.to = z.v; c.dist = 0; c.hard = clamp((v * v - z.v * z.v) / (2 * Math.max(2, (z.at - i) * ds)) / (this.line.mu * 9.81), 0, 1); return c; }
       if (was === 'brake' || (was === 'ease' && slowing > 1)) { c.act = 'ease'; c.to = z.v; return c; }
-      if (left < v * 2.2 && v > z.v - 0.6) { c.act = 'hold'; c.to = this.done ? z.v : Math.max(z.v, Math.min(v, z.v0)); return c; }
+      if (left < v * 2.2 && v > z.v - 0.6 && v < to + OVER) { c.act = 'hold'; c.to = this.done ? z.v : Math.max(z.v, Math.min(v, z.v0)); return c; }
     }
-    // everywhere else: stay with the plan a moment ahead. With the braking done and the bend close there is no point in speeding up again
-    let to = Infinity; for (let q = 0; q <= 4; q++) to = Math.min(to, at(V, i + (v * 0.15 * q) / ds)); if (before && this.done && (z.at - i) * ds < v * 4) to = Math.min(to, z.v); c.to = to;
-    if (v > to + (was === 'brake' ? 0.4 + over : 2)) c.act = 'brake'; else if (v < to - (was === 'throttle' ? 0.3 : 0.9)) c.act = 'throttle'; else c.act = was === 'brake' || (was === 'ease' && slowing > 1) ? 'ease' : 'hold';
+    // everywhere else: stay with the plan. With the braking done and the bend close there is no point in speeding up again
+    if (before && this.done && (z.at - i) * ds < v * 4) to = Math.min(to, z.v); c.to = to;
+    if (v > to + (was === 'brake' ? 0.4 + over : OVER)) c.act = 'brake'; else if (v < to - (was === 'throttle' ? 0.3 : 0.9)) c.act = 'throttle'; else c.act = was === 'brake' || (was === 'ease' && slowing > 1) ? 'ease' : 'hold';
     if (c.act === 'brake') { c.dist = 0; c.hard = 0.2; }
     return c;
   }
@@ -83,7 +86,7 @@ export function advise(r: Ridden): string[] {
   const key = (() => { const A = r.asked; let k = 0; return up.map((q) => { while (k < A.length - 1 && A[k + 1].t <= q.t) k++; return A[k] ?? { brake: false, gas: false }; }); })(), braking = (j: number) => key[j].brake;
   /** How the braking for one zone went: metres late (negative is early), the speed on arrival, and how long before the bend the bike was already slow enough. */
   const look = (k: number) => { const z = r.zones[k], a = first(k ? r.zones[k - 1].end : 0), b = first(z.at); let on = -1; for (let j = a; j <= b && on < 0; j++) if (up[j].v > z.v + 1.2 && braking(j)) on = j; return { z, a, b, on, late: on < 0 ? 0 : (pos(on) - brakePoint(r.line, z, up[on].v, ds)) * ds, came: up[b].v, reached: pos(n - 1) >= z.at - 1, spare: on < 0 ? 0 : (() => { let j = on; while (j < b && up[j].v > z.v + 0.8) j++; return (z.at - pos(j)) * ds; })() }; };
-  const out: string[] = [];
+  const out: string[] = [], where = (k: number, t: string) => (r.zones.length < 4 || k < 0 ? t : `${Math.max(0, Math.round(((r.zones[k].at - r.samples[0].s / ds) * ds) / 10) * 10)} m from the start: ${t[0].toLowerCase()}${t.slice(1)}`); // on a long ride, say which bend
 
   if (fell) {
     const here = pos(n - 1); if (last.v < 1.8 || r.outcome === 'stopped') { const z = r.zones.find((q) => q.end >= here) ?? r.zones.at(-1); const held = key.slice(-150).some((q) => q.brake); return z ? [held ? `You braked until the bike stopped. Let go sooner and keep at least ${kmh(z.v)} km/h.` : `The bike ran out of speed. Use the throttle to keep at least ${kmh(z.v)} km/h.`] : []; }
@@ -108,7 +111,7 @@ export function advise(r: Ridden): string[] {
   const lost = (a: number, b: number) => { let s = 0; for (let j = Math.max(1, a + 1); j <= b; j++) s += up[j].t - up[j - 1].t - (up[j].s - up[j - 1].s) / Math.max(1, plan(j)); return s; };
   const costs: { t: number; say: string }[] = [], mean = (a: number, b: number, f: (j: number) => number) => { let q = 0; for (let j = a; j <= b; j++) q += f(j); return q / Math.max(1, b - a + 1); }, short = (a: number, b: number) => { let m = 0; for (let j = a; j <= b; j++) m = Math.max(m, plan(j) - up[j].v); return kmh(m); };
   r.zones.forEach((_, k) => {
-    const g = look(k), z = g.z; if (!g.reached) return; const e = first(z.end), next = r.zones[k + 1], till = first(next ? next.from : pos(n - 1)), one = (a: number, b: number, say: (t: number) => string) => { const t = lost(a, b); if (t > 0.25) costs.push({ t, say: `${say(t)} That cost ${t.toFixed(1)} s.` }); };
+    const g = look(k), z = g.z; if (!g.reached) return; const e = first(z.end), next = r.zones[k + 1], till = first(next ? next.from : pos(n - 1)), one = (a: number, b: number, say: (t: number) => string) => { const t = lost(a, b); if (t > 0.25) costs.push({ t, say: where(k, `${say(t)} That cost ${t.toFixed(1)} s.`) }); };
     one(g.a, g.b, () => g.on >= 0 && g.late < -8 ? `You braked ${metres(-g.late)} early.` : g.came < z.v - 1.5 ? `You slowed to ${kmh(g.came)} km/h before a bend that can be taken at ${kmh(z.v)}.` : g.spare > 8 ? `You were down to ${kmh(z.v)} km/h ${metres(g.spare)} too soon. Brake later or let go earlier.` : `On the way in you were up to ${short(g.a, g.b)} km/h slower than you could be.`);
     one(g.b + 1, e, () => `In the bend you averaged ${kmh(mean(g.b, e, (j) => up[j].v))} km/h where ${kmh(mean(g.b, e, plan))} is possible.`);
     one(e + 1, till, () => { let j = e; while (j < till && !key[j].gas) j++; const wait = (pos(j) - pos(e)) * ds; return wait > 5 ? `You opened the throttle ${metres(wait)} after the bend opened up.` : `Out of the bend you were up to ${short(e, till)} km/h slower than you could be.`; });
