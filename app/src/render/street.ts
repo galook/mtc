@@ -69,7 +69,7 @@ function lay(p: Pavement, gr: Ground, slab: Strip, kerb: Strip) {
   const r = p.road, at = (i: number, o: number): P2 => { const d = p.side * (r.hw[i] + o); return [r.x[i] - Math.sin(r.hdg[i]) * d, r.y[i] + Math.cos(r.hdg[i]) * d]; };
   slab.stop(); kerb.stop(); for (let i = 0; i < r.n; i++) {
     const w = p.width[i]; if (!w) { slab.stop(); kerb.stop(); continue; } const end = !p.width[i - 1] || !p.width[i + 1], rise = end ? 0.012 : KERB * (1 - 0.85 * p.low[i]), a = at(i, 0.0), z0 = gr.height(...at(i, 0.03)), far = at(i, w), z1 = gr.height(...far), z = (o: number) => { const q = at(i, o); return Math.max(z0 + ((z1 - z0) * o) / w, gr.height(...q) - rise * 0.6) + rise; }, u = i * r.ds, K = 0.15;
-    kerb.row([[...a, z0 - 0.12], [...at(i, 0.015), z(0) - 0.012], [...at(i, 0.035), z(0)], [...at(i, K), z(K)]], u, [0, 0.12, 0.14, 0.26]); const m = (K + w) / 2; slab.row([[...at(i, K), z(K) - 0.004], [...at(i, m), z(m)], [...far, z(w)], [...at(i, w + 0.06), z1 - 0.1]], u, [K, m, w, w + 0.15]);
+    const g = at(i, -0.17), zg = gr.height(...g) + (p.main ? 0.016 : 0.032); kerb.row([[...g, zg], [...a, z0 + (p.main ? 0.016 : 0.032)], [...at(i, 0.015), z(0) - 0.012], [...at(i, 0.035), z(0)], [...at(i, K), z(K)]], u, [-0.17, 0, 0.12, 0.14, 0.26]); const m = (K + w) / 2; slab.row([[...at(i, K), z(K) - 0.004], [...at(i, m), z(m)], [...far, z(w)], [...at(i, w + 0.06), z1 - 0.1]], u, [K, m, w, w + 0.15]);
   }
 }
 
