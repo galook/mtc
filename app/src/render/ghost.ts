@@ -5,6 +5,7 @@ import { Simulation } from '../sim';
 import type { BikeParams } from '../physics/params';
 import { overlay } from './overlay';
 import { Rig } from './rig';
+import { toWorld } from './view';
 
 /** One recorded moment of a ride: when, how far along the road, and the 16 numbers that pose the bike. */
 export interface Moment { t: number; s: number; pose: ArrayLike<number> }
@@ -24,9 +25,9 @@ export class Shadow {
   }
 }
 
-/** A second bike and rider you can see through. It never hides the road, and fades out when it is where your own bike is. */
+/** A second bike and rider you can see through. It never hides the road, and fades out when it is where your own bike is or right in front of the camera. */
 export class Ghost {
-  group = new THREE.Group(); private rig: Rig | null = null; private wait: Promise<void> | null = null; private alpha = uniform(0); private light = uniform(1); private p = new Float32Array(16); private fade = 0;
+  group = new THREE.Group(); private rig: Rig | null = null; private wait: Promise<void> | null = null; private alpha = uniform(0); private light = uniform(1); private p = new Float32Array(16); private fade = 0; private w = new THREE.Vector3();
   constructor() { this.group.visible = false; this.group.name = 'ghost'; }
   /** Loads the models the first time they are needed. */
   load(p: BikeParams): Promise<void> {
@@ -37,10 +38,10 @@ export class Ghost {
     })().catch((e) => { this.wait = null; throw e; }));
   }
   hide() { this.group.visible = false; this.fade = 0; }
-  /** Puts the ghost where it was at time t. `x`, `y` is your own bike, `bright` the light level of the scene. */
-  show(track: Moment[], t: number, x: number, y: number, dt: number, bright: number) {
+  /** Puts the ghost where it was at time t. `x`, `y` is your own bike, `bright` the light level of the scene, `eye` the camera. */
+  show(track: Moment[], t: number, x: number, y: number, dt: number, bright: number, eye: THREE.Vector3) {
     const n = track.length, r = this.rig; if (!r || n < 2) { this.group.visible = false; return; } let a = 0, b = n - 1; while (b - a > 1) { const m = (a + b) >> 1; if (track[m].t <= t) a = m; else b = m; }
     const A = track[a], B = track[b], f = Math.max(0, Math.min(1, (t - A.t) / (B.t - A.t || 1))), P = A.pose, Q = B.pose, sg = P[3] * Q[3] + P[4] * Q[4] + P[5] * Q[5] + P[6] * Q[6] < 0 ? -1 : 1; for (let k = 0; k < 16; k++) this.p[k] = P[k] + ((k > 2 && k < 7 ? sg : 1) * Q[k] - P[k]) * f;
-    const over = t > track[n - 1].t + 0.1 || P[15] > 0; this.fade += ((over ? 0 : 1) - this.fade) * (1 - Math.exp(-dt * 4)); const far = Math.hypot(this.p[0] - x, this.p[1] - y), k = Math.max(0, Math.min(1, (far - 1.2) / 3)); this.alpha.value = this.fade * k; this.light.value = bright; this.group.visible = this.alpha.value > 0.01; if (this.group.visible) r.set(this.p, null, 0, 0, 0);
+    const over = t > track[n - 1].t + 0.1 || P[15] > 0; this.fade += ((over ? 0 : 1) - this.fade) * (1 - Math.exp(-dt * 4)); const far = Math.hypot(this.p[0] - x, this.p[1] - y), close = toWorld(this.p[0], this.p[1], this.p[2] + 0.8, this.w).distanceTo(eye), k = Math.max(0, Math.min(1, (far - 1.2) / 3, (close - 3.5) / 3)); this.alpha.value = this.fade * k; this.light.value = bright; this.group.visible = this.alpha.value > 0.01; if (this.group.visible) r.set(this.p, null, 0, 0, 0);
   }
 }

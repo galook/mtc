@@ -69,7 +69,7 @@ export class Coach {
   frame(t: number, dt: number, live: boolean, rate: number) {
     const S = this.sim; if (!S || this.mode === 'auto' || !S.samples.length) return; const riding = live && this.phase === 'ride' && !S.finished, sm = S.samples, a = sm[Math.min(sm.length - 1, Math.max(0, live ? sm.length - 1 : Math.round(t * 60)))], bright = 0.75 / this.view.air.exposure; this.marks.bright(bright); this.marks.done.value = a.s;
     if (this.chase === 'computer' && this.shadow) this.shadow.ride.ride(this.phase === 'ride' ? 2.5 : 7, t + 25);
-    const tr = this.track; if (tr) this.ghost.show(tr, t, a.pose[0], a.pose[1], dt, bright);
+    const tr = this.track; if (tr) this.ghost.show(tr, t, a.pose[0], a.pose[1], dt, bright, this.view.cam.position);
     if (riding && S.time > this.seen) {
       const step = S.time - this.seen; this.seen = S.time; if (rate < 1) this.slowmo = true; const I = S.input, near = S.auto.near; this.asked.push({ t: S.time, brake: I.brake > 0.05 || I.rear > 0.05, gas: I.throttle > 0.2 }); this.lastCue = this.cues!.step(near.i + near.t, S.bike.speed, step, (S as { letGo?: number }).letGo ?? (this.mode === 'raw' ? 60 : 6)); this.say(this.lastCue, S.bike.speed);
       if ((this.look -= dt) < 0) { this.look = 0.2; const at = tr && timeAt(tr, a.s), d = at == null ? null : a.t - at, who = this.chase === 'best' ? 'your best' : 'the computer'; put(this.gap, d == null ? (this.chase === 'computer' && this.shadow?.ride.fell ? 'The computer fell here' : '') : Math.abs(d) < 0.05 ? `Level with ${who}` : `${sec(Math.abs(d))} ${d > 0 ? 'behind' : 'ahead of'} ${who}`); }
