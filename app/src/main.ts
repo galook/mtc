@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu';
 import { h, icon, segmented } from './app/dom';
 import { Panel, type Change } from './app/panel';
 import { Picker } from './app/picker';
+import { overRoad } from './app/results';
 import { Telemetry, toRun } from './app/telemetry';
 import { MATERIALS, defaults, type Conditions } from './physics/conditions';
 import { Cameras, type CamMode, type Fall } from './render/cameras';
@@ -80,7 +81,11 @@ function start(at: number, keep: boolean) {
 }
 const end = () => sim?.samples.at(-1)?.t ?? 0;
 function describe() { const w = c.water ? `${c.water.toFixed(1)} mm water` : 'dry'; return `${c.cornerSpeed ? `${c.cornerSpeed} km/h` : 'rider’s speed'}, ${MATERIALS[c.surface].label.toLowerCase()}, ${w}, tyres ${c.tyreT} °C`; }
-function report() { if (!sim) return; tele.set(toRun(sim.samples, sim.corner.start, sim.corner.end, sim.road.ds, sim.outcome, sim.cause, !live || sim.finished, describe())); }
+function report() {
+  if (!sim) return; const run = toRun(sim.samples, sim.corner.start, sim.corner.end, sim.road.ds, sim.outcome, sim.cause, !live || sim.finished, describe());
+  if (sim.extent === 'road') run.road = overRoad(run, sim);
+  tele.set(run);
+}
 function seek(t: number) { T = Math.max(0, Math.min(end(), t)); fx.clear(); lastFx = null; cams?.cut(); }
 function toggle() { if (live) return; if (!playing && T >= end() - 0.02) seek(0); playing = !playing; icons(); }
 

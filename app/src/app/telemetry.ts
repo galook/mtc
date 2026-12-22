@@ -1,15 +1,16 @@
 import type { Outcome, Sample } from '../sim';
 import { h, s } from './dom';
+import { stretch, type RoadRun } from './results';
 
 /** One finished or running ride, with distances measured from where the bend starts. */
-export interface Run { x: Float32Array; t: Float32Array; v: Float32Array; lean: Float32Array; useF: Float32Array; useR: Float32Array; n: number; bend: number; outcome: Outcome; cause: string; apexV: number; maxLean: number; maxUse: number; time: number; done: boolean; note: string }
+export interface Run { x: Float32Array; t: Float32Array; v: Float32Array; lean: Float32Array; useF: Float32Array; useR: Float32Array; n: number; bend: number; outcome: Outcome; cause: string; apexV: number; maxLean: number; maxUse: number; time: number; done: boolean; note: string; /** Only when the whole road was ridden */ road?: RoadRun }
 /** Grip used over the last tenth of a second or so, weighted by wheel load: a wheel skipping over a bump for a few milliseconds is not a slide. */
 function grip(q: Sample[], use: 'useF' | 'useR', load: 'fzF' | 'fzR'): Float32Array {
   const r = new Float32Array(q.length); let a = 0, b = 0, u = 0, w = 0; for (let i = 0; i < q.length; i++) { while (b < q.length && q[b].t <= q[i].t + 0.08) { u += q[b][use] * q[b][load]; w += q[b][load]; b++; } while (q[a].t < q[i].t - 0.08) { u -= q[a][use] * q[a][load]; w -= q[a][load]; a++; } r[i] = w > 1 ? Math.max(0, (u / w) * 100) : 0; } return r;
 }
 export function toRun(sm: Sample[], start: number, end: number, ds: number, outcome: Outcome, cause: string, done: boolean, note: string): Run {
   const a = start * ds, up = sm.filter((q) => !q.pose[15]), n = up.length, f = (g: (q: Sample) => number) => Float32Array.from(up, g), r: Run = { x: f((q) => q.s - a), t: f((q) => q.t), v: f((q) => q.v * 3.6), lean: f((q) => Math.abs(q.lean) * 57.2958), useF: grip(up, 'useF', 'fzF'), useR: grip(up, 'useR', 'fzR'), n, bend: (end - start) * ds, outcome, cause, apexV: Infinity, maxLean: 0, maxUse: 0, time: 0, done, note };
-  let t0 = -1, t1 = 0; for (let i = 0; i < n; i++) { if (r.x[i] >= 0 && r.x[i] <= r.bend) { r.apexV = Math.min(r.apexV, r.v[i]); if (t0 < 0) t0 = r.t[i]; t1 = r.t[i]; } if (r.x[i] > -60) { r.maxLean = Math.max(r.maxLean, r.lean[i]); r.maxUse = Math.max(r.maxUse, Math.min(150, r.useF[i]), Math.min(150, r.useR[i])); } } r.time = t0 < 0 ? 0 : t1 - t0; if (!Number.isFinite(r.apexV)) r.apexV = n ? r.v[n - 1] : 0; return r;
+  let t0 = -1, t1 = 0; for (let i = 0; i < n; i++) { if (r.x[i] >= 0 && r.x[i] <= r.bend) { r.apexV = Math.min(r.apexV, r.v[i]); if (t0 < 0) t0 = r.t[i]; t1 = r.t[i]; } if (r.x[i] > -60 && r.x[i] < r.bend + 40) { r.maxLean = Math.max(r.maxLean, r.lean[i]); r.maxUse = Math.max(r.maxUse, Math.min(150, r.useF[i]), Math.min(150, r.useR[i])); } } r.time = t0 < 0 ? 0 : t1 - t0; if (!Number.isFinite(r.apexV)) r.apexV = n ? r.v[n - 1] : 0; return r;
 }
 const W = 292, L = 30, R = 8, FRONT = '#3987e5', REAR = '#e07f1f', OLD = '#8b8b91';
 interface Series { key: 'v' | 'lean' | 'useF' | 'useR'; name: string; color: string }
@@ -19,6 +20,7 @@ class Chart {
   top = 100; x = (m: number, a: number, b: number) => L + ((m - a) / (b - a)) * (W - L - R); private y = (v: number) => 6 + (1 - Math.min(1.02, v / this.top)) * (this.H - 24);
   draw(run: Run, old: Run | null, a: number, b: number) {
     let mx = 0; for (const r of [run, old]) if (r) for (const q of this.series) for (let i = 0; i < r.n; i++) if (r.x[i] >= a) mx = Math.max(mx, r[q.key][i]); this.top = this.limit ? 125 : this.ticks.find((t) => t >= mx * 1.04) ?? this.ticks[this.ticks.length - 1]; const kids: Node[] = [], H = this.H; const x0 = this.x(0, a, b), x1 = this.x(Math.min(b, run.bend), a, b); kids.push(s('rect', { x: x0, y: 6, width: Math.max(0, x1 - x0), height: H - 24, class: 'bend' }));
+    for (const o of run.road?.others ?? []) if (o.x1 > a && o.x0 < b) { const p = this.x(Math.max(a, o.x0), a, b), q = this.x(Math.min(b, o.x1), a, b); kids.push(s('rect', { x: p, y: 6, width: q - p, height: H - 24, class: 'bend other' })); }
     for (const t of this.limit ? [0, 50, 100] : [0, this.top / 2, this.top]) kids.push(s('line', { x1: L, x2: W - R, y1: this.y(t), y2: this.y(t), class: this.limit === t ? 'limit' : 'grid' }), s('text', { x: L - 5, y: this.y(t) + 3.5, class: 'tick', 'text-anchor': 'end' }, String(t)));
     const step = b - a > 260 ? 100 : 50; for (let m = Math.ceil(a / step) * step; m <= b; m += step) kids.push(s('text', { x: this.x(m, a, b), y: H - 5, class: 'tick', 'text-anchor': this.x(m, a, b) > W - R - 14 ? 'end' : 'middle' }, m === 0 ? 'bend' : `${m} m`));
     const path = (r: Run, k: Series['key']) => { let d = '', pen = false; for (let i = 0; i < r.n; i += 2) { if (r.x[i] < a || r.x[i] > b) { pen = false; continue; } d += `${pen ? 'L' : 'M'}${this.x(r.x[i], a, b).toFixed(1)} ${this.y(r[k][i]).toFixed(1)}`; pen = true; } return d; };
@@ -30,6 +32,9 @@ class Chart {
   mark(run: Run, i: number, a: number, b: number) { this.dots.replaceChildren(...(i < 0 ? [] : this.series.map((q) => s('circle', { cx: this.x(run.x[i], a, b), cy: this.y(run[q.key][i]), r: 4, fill: q.color, class: 'dotm' })))); }
   get node() { return this.svg; } get names() { return this.series; } get u() { return this.unit; }
 }
+const roadRows = (row: (n: string, f: (q: Run) => string) => HTMLElement) => [
+  row('Bends ridden', (q) => (q.road ? `${q.road.passed} of ${q.road.bends}` : 'one')), row('Tightest bend', (q) => q.road?.tightest ?? 'the chosen one'), row('Most grip on the road', (q) => q.road?.hardest ?? 'not ridden'), row('Time for the road', (q) => (!q.road ? 'not ridden' : q.outcome === 'made it' || !q.done ? `${q.road.time.toFixed(1)} s` : 'did not finish')),
+];
 /** Result, key numbers and three charts along the road. */
 export class Telemetry {
   el = h('aside', { class: 'panel right', 'aria-label': 'Ride data' }); private charts: Chart[]; private run: Run | null = null; private old: Run | null = null; private a = -80; private b = 120; private outcome = h('h2'); private cause = h('p', { class: 'cause' }); private table = h('table', { class: 'sum' }); private tip = h('div', { class: 'tip', hidden: true }); private keep: HTMLButtonElement; private nums = h('div', { class: 'nums', hidden: true }); private kept = h('p', { class: 'note' });
@@ -46,9 +51,15 @@ export class Telemetry {
   set(run: Run) { this.run = run; this.draw(); }
   private draw() {
     const r = this.run; if (!r) return; const bad = r.done && !/made it/.test(r.outcome); this.outcome.textContent = !r.done ? 'Riding' : r.outcome === 'made it' ? 'Made it round' : r.outcome[0].toUpperCase() + r.outcome.slice(1); this.outcome.className = bad ? 'bad' : ''; this.cause.textContent = r.done && !r.cause && r.outcome === 'made it' ? (r.maxUse > 92 ? 'Close to the limit: almost no grip left in reserve.' : `${Math.max(0, 100 - Math.round(r.maxUse))}% of the grip was still in reserve at the tightest moment.`) : r.cause;
-    this.a = -80; this.b = Math.max(60, Math.ceil((r.bend + 40) / 10) * 10); for (const c of this.charts) c.draw(r, this.old === r ? null : this.old, this.a, this.b);
-    const o = this.old, row = (n: string, f: (q: Run) => string) => h('tr', {}, h('th', { scope: 'row' }, n), h('td', {}, f(r)), o && h('td', { class: 'was' }, f(o))); this.table.replaceChildren(h('thead', {}, h('tr', {}, h('td', {}), h('th', { scope: 'col' }, o ? 'This ride' : ''), o && h('th', { scope: 'col' }, 'Kept ride'))), h('tbody', {}, row('Slowest in the bend', (q) => `${q.apexV.toFixed(0)} km/h`), row('Most lean', (q) => `${q.maxLean.toFixed(0)}°`), row('Most grip used', (q) => (q.maxUse > 104 ? 'all of it' : `${q.maxUse.toFixed(0)}%`)), row('Time in the bend', (q) => (q.outcome === 'made it' || !q.done ? `${q.time.toFixed(1)} s` : 'did not finish')))); if (o) this.table.classList.add('cmp'); else this.table.classList.remove('cmp');
+    if (r.road) this.whole(r, r.road);
+    [this.a, this.b] = stretch(r); for (const c of this.charts) c.draw(r, this.old === r ? null : this.old, this.a, this.b);
+    const o = this.old, row = (n: string, f: (q: Run) => string) => h('tr', {}, h('th', { scope: 'row' }, n), h('td', {}, f(r)), o && h('td', { class: 'was' }, f(o))); this.table.replaceChildren(h('thead', {}, h('tr', {}, h('td', {}), h('th', { scope: 'col' }, o ? 'This ride' : ''), o && h('th', { scope: 'col' }, 'Kept ride'))), h('tbody', {}, row('Slowest in the bend', (q) => `${q.apexV.toFixed(0)} km/h`), row('Most lean', (q) => `${q.maxLean.toFixed(0)}°`), row('Most grip used', (q) => (q.maxUse > 104 ? 'all of it' : `${q.maxUse.toFixed(0)}%`)), row('Time in the bend', (q) => (q.outcome === 'made it' || !q.done ? `${q.time.toFixed(1)} s` : 'did not finish')))); if (r.road) this.table.tBodies[0].append(...roadRows(row)); if (o) this.table.classList.add('cmp'); else this.table.classList.remove('cmp');
     this.keep.textContent = o ? 'Forget the kept ride' : 'Keep this ride to compare'; this.kept.textContent = o ? `Grey lines: ${o.note}` : ''; this.fillNums();
+  }
+  /** Headline and reason for a ride over the whole road. */
+  private whole(r: Run, w: RoadRun) {
+    if (!r.done) return; if (r.outcome === 'made it') { this.outcome.textContent = 'Made it to the end'; if (!r.cause) this.cause.textContent = w.maxUse > 92 ? 'Close to the limit: almost no grip left in reserve.' : `${Math.max(0, 100 - Math.round(w.maxUse))}% of the grip was still in reserve at the tightest moment.`; }
+    else if (w.where) this.cause.textContent = `${r.cause} ${w.where}`.trim();
   }
   private fillNums() { const r = this.run; if (!r || this.nums.hidden) return; const rows: HTMLElement[] = []; let next = this.a; for (let i = 0; i < r.n; i++) if (r.x[i] >= next && r.x[i] <= this.b) { rows.push(h('tr', {}, ...[r.x[i], r.v[i], r.lean[i], r.useF[i], r.useR[i]].map((v) => h('td', {}, v.toFixed(0))))); next = Math.floor(r.x[i] / 10) * 10 + 10; } this.nums.replaceChildren(h('table', {}, h('thead', {}, h('tr', {}, ...['m', 'km/h', 'Lean', 'Front %', 'Rear %'].map((t) => h('th', { scope: 'col' }, t)))), h('tbody', {}, ...rows))); }
   play(x: number) { for (const c of this.charts) c.at(x, this.a, this.b, 'head'); }
