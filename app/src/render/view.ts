@@ -19,6 +19,7 @@ import { lookBack } from './mirrors';
 import { P, picture } from './post';
 import { roadside } from './props';
 import { Solids } from '../ride/solids';
+import { ENDS, REACH, Shade } from './shade';
 import { Atmosphere } from './sky';
 import { nearTerrain, ringTerrain, roadRibbon, verge } from './terrain';
 import { kindTexture, orthoTexture } from './textures';
@@ -26,12 +27,12 @@ import { kindTexture, orthoTexture } from './textures';
 /** Owns the renderer, the scene built from a place, and the picture finishing. */
 export class View {
   r: THREE.WebGPURenderer; scene = new THREE.Scene(); cam = new THREE.PerspectiveCamera(52, 1, 0.12, 42000); root = new THREE.Group(); air!: Atmosphere; ground!: Ground; place: Place | null = null; /** What the ground around is made of */ cover: Cover | null = null;
-  private lib!: Lib; private leaves!: Foliage; private dry!: THREE.RenderPipeline; private rainy: THREE.RenderPipeline | null = null; private last = 0; private roadMesh: THREE.Group | null = null; private world: THREE.Group | null = null; private albedo = new THREE.Color(0.1, 0.1, 0.07); csm: CSMShadowNode | null = null; spots: { x: number; y: number; r: number }[] = []; /** What a crash can run into */ solids = new Solids();
+  private lib!: Lib; private leaves!: Foliage; private dry!: THREE.RenderPipeline; private rainy: THREE.RenderPipeline | null = null; private last = 0; private roadMesh: THREE.Group | null = null; private world: THREE.Group | null = null; private albedo = new THREE.Color(0.1, 0.1, 0.07); csm: CSMShadowNode | null = null; shade = new Shade(); private bike = new THREE.Vector3(); spots: { x: number; y: number; r: number }[] = []; /** What a crash can run into */ solids = new Solids();
   constructor(public canvas: HTMLCanvasElement) { this.r = new THREE.WebGPURenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); this.root.rotation.x = -Math.PI / 2; this.scene.add(this.root); }
   get gpu() { return (this.r.backend as any).isWebGPUBackend ? 'WebGPU' : 'WebGL 2'; }
   async init() {
     await this.r.init(); this.r.toneMapping = THREE.NoToneMapping; this.r.shadowMap.enabled = true; this.r.shadowMap.type = THREE.PCFShadowMap; [this.lib, this.leaves] = await Promise.all([makeLib(), foliage()]); this.air = new Atmosphere(this.r, this.scene);
-    const L = this.air.sun; L.castShadow = true; L.shadow.mapSize.set(2048, 2048); L.shadow.camera.near = 1; L.shadow.camera.far = 1600; L.shadow.bias = -0.00012; L.shadow.normalBias = 0.05; this.csm = new CSMShadowNode(L, { cascades: 3, maxFar: 320, mode: 'custom', lightMargin: 260, customSplitsCallback: (_n: number, _a: number, _f: number, o: number[]) => o.push(0.04, 0.2, 1) } as any); this.csm.fade = true; (L.shadow as any).shadowNode = this.csm;
+    const L = this.air.sun; L.castShadow = true; L.shadow.mapSize.set(2048, 2048); L.shadow.camera.near = 1; L.shadow.camera.far = 1600; L.shadow.bias = -0.00012; L.shadow.normalBias = 0.05; this.csm = new CSMShadowNode(L, { cascades: 3, maxFar: REACH, mode: 'custom', lightMargin: 260, customSplitsCallback: (_n: number, _a: number, _f: number, o: number[]) => o.push(...ENDS) } as any); this.csm.fade = true; (L.shadow as any).shadowNode = this.csm;
     this.dry = picture(this.r, this.scene, this.cam, false);
   }
   /** Moves the middle of the picture by `x` and `y` screen pixels, right and down, so that whatever covers a part of it does not cover the bike. Has to be asked for before every frame: the antialiasing clears it. */
@@ -65,7 +66,7 @@ export class View {
     for (let i = 0; i < 6; i++) { const q = c.patches[i]; (U.patches.array![i] as THREE.Vector4).set(q?.s ?? 0, q?.d ?? 0, q ? q.length / 2 : -1, q ? q.width / 2 : -1); (U.kinds.array as number[])[i] = q ? patchKind(q.material) : 0; } await this.air.set(c, p.frame.lat, p.frame.lon, this.albedo); P.expo.value = this.air.exposure; P.wb.value.copy(this.air.balance); P.sky.value.copy(this.air.horizon); P.murk.value = this.air.murk; U.sun.value.copy(this.air.dir); if (c.water > 0.1) this.rainy ??= picture(this.r, this.scene, this.cam, true); this.isWet = c.water > 0.1;
   }
   /** Keep the shadow maps centred on the action. */
-  follow(at: THREE.Vector3) { const s = this.air.sun; s.target.position.copy(at); s.position.copy(at).addScaledVector(this.air.dir, 400); this.air.sky.position.copy(this.cam.position); }
-  render() { const t = performance.now(), dt = Math.min(100, Math.max(4, t - this.last)); this.last = t; P.shutter.value = Math.min(1, (0.5 * 16.7) / dt); const rig = this.root.getObjectByName('rig'); lookBack(this.r, this.scene, this.cam, rig?.getObjectByName('steer'), [rig?.getObjectByName('mirrorL'), rig?.getObjectByName('mirrorR')], rig ? [rig, ...this.fine] : [], ((this.csm as any)?.lights ?? []) as any); (this.isWet ? this.rainy! : this.dry).render(); }
+  follow(at: THREE.Vector3) { this.bike.copy(at); const s = this.air.sun; s.target.position.copy(at); s.position.copy(at).addScaledVector(this.air.dir, 400); this.air.sky.position.copy(this.cam.position); }
+  render() { const t = performance.now(), dt = Math.min(100, Math.max(4, t - this.last)); this.last = t; P.shutter.value = Math.min(1, (0.5 * 16.7) / dt); const rig = this.root.getObjectByName('rig'), maps = ((this.csm as any)?.lights ?? []) as { shadow: THREE.LightShadow }[]; this.shade.choose(maps, this.cam, this.air.dir, this.bike); lookBack(this.r, this.scene, this.cam, rig?.getObjectByName('steer'), [rig?.getObjectByName('mirrorL'), rig?.getObjectByName('mirrorR')], rig ? [rig, ...this.fine] : [], maps); (this.isWet ? this.rainy! : this.dry).render(); }
 }
 export const toWorld = (x: number, y: number, z: number, o = new THREE.Vector3()) => o.set(x, z, -y);
