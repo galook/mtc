@@ -34,6 +34,8 @@ export function layPlants(s: Site): Plant[] {
   const add = (x: number, y: number, h: number, r: number, kind: Plant['kind'], source: Plant['source']) => { const p = stand(x, y, r, need(h, r)); if (p) plants.push({ x: p[0], y: p[1], h, r, kind, source }); };
   const known = (t: OsmTree, h: number): Plant['kind'] => { const q = needles(t.tags); return q === null ? (R() < 0.1 ? 'conifer' : 'broadleaf') : q && h > 1.5 ? 'conifer' : 'broadleaf'; }, tall = (t: OsmTree) => { const v = parseFloat(t.tags.height ?? ''); return v > 1 && v < 60 ? v : NaN; };
 
+  /** A mapped hedge is a row of bushes, unless the survey has already put some there. */
+  const hedges = () => { const near = new Set(plants.map((p) => `${Math.round(p.x / 1.5)}/${Math.round(p.y / 1.5)}`)); for (const w of osm.ways) { if (w.tags.barrier !== 'hedge') continue; const v = parseFloat(w.tags.height ?? ''); let left = 0; for (let i = 1; i < w.pts.length; i++) { const [ax, ay] = w.pts[i - 1], [bx, by] = w.pts[i], L = Math.hypot(bx - ax, by - ay); for (; left < L; left += 0.75) { const x = ax + ((bx - ax) * left) / L, y = ay + ((by - ay) * left) / L; if (Math.abs(x) > half - 2 || Math.abs(y) > half - 2 || near.has(`${Math.round(x / 1.5)}/${Math.round(y / 1.5)}`) || !fits(x, y, 0.4)) continue; const c = cell(x, y), z = v > 0.3 && v < 6 ? v : survey && survey.h[c] > 0.5 && survey.h[c] < 3.5 ? survey.h[c] : 1.2; plants.push({ x, y, h: z, r: 0.55, kind: 'bush', source: 'mapped' }); } left -= L; } } };
   if (survey) {
     const { h, green } = survey, wall = grow(g, built, 1), ok = new Uint8Array(n * n), exact = survey.source === 'world' || survey.source === 'es';
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const c = j * n + i; if (wall[c] || h[c] < 1 || h[c] > 62) continue; if (exact) ok[c] = 1; else if (green) ok[c] = green[c] > (wood[c] ? -0.1 : 0.05) ? 1 : 0; else if (!s.photo || wood[c]) ok[c] = 1; else { const [r, q, b] = s.photo(-half + (i + 0.5) / k, half - (j + 0.5) / k); ok[c] = 2 * q - r - b > 0 || r + q + b < 170 ? 1 : 0; } }
@@ -50,7 +52,7 @@ export function layPlants(s: Site): Plant[] {
     });
     // on the map but not in the survey: planted since, or too thin to show
     for (const t of alone) { const z = exact ? tall(t) || 6 + R() * 6 : Math.min(tall(t) || 4.5, 5); add(t.x, t.y, z, usual(z), known(t, z), 'mapped'); }
-    return plants;
+    hedges(); return plants;
   }
 
   for (const t of mapped) { const z = tall(t) || 6 + R() * 6; add(t.x, t.y, z, usual(z), known(t, z), 'mapped'); }
@@ -60,7 +62,7 @@ export function layPlants(s: Site): Plant[] {
     const x = gx + (R() - 0.5) * step * 0.95, y = gy + (R() - 0.5) * step * 0.95, c = cell(x, y), r1 = R(), r2 = R(); if (c < 0 || built[c]) continue; const w = wood[c], [r, q, b] = s.photo?.(x, y) ?? [60, 70, 50], l = (r + q + b) / 3, leafy = 2 * q - r - b > 0.06 * (r + q + b);
     if (w === SCRUB ? l > 118 || r1 > 0.9 : w ? l > 125 || r1 > 0.6 : town[c] || !leafy || l > 95 || r1 > 0.35) continue; const bush = w === SCRUB || (!w && r2 < 0.6), z = bush ? 1.4 + r2 * 1.7 : ((w ? 13 : 8) + r2 * 10) * (s.altitude > 1700 ? 0.6 : 1); add(x, y, z, usual(z), bush ? 'bush' : kindAt(x, y, z), 'estimated');
   }
-  return plants;
+  hedges(); return plants;
 }
 
 /** Reads the colour of an aerial photo at any point. */

@@ -36,5 +36,5 @@ describe('without a survey', () => {
 describe('grid helpers', () => {
   it('fills rings and leaves holes', () => { const g = { n, half }, o = new Uint8Array(n * n); fillRings(g, o, [box(0, 0, 10), box(0, 0, 5)], 1); expect(o.reduce((a, b) => a + b, 0) / 4).toBeCloseTo(300, -1); expect(o[(n / 2) * n + n / 2]).toBe(0); });
   it('grows a mark by whole metres', () => { const o = new Uint8Array(n * n); o[120 * n + 120] = 1; expect(grow({ n, half }, o, 1).reduce((a, b) => a + b, 0)).toBe(25); });
-  it('is quick enough for a forest', () => { const N = 1680, h = new Float32Array(N * N).map((_, k) => 15 + 6 * Math.sin(k * 0.9) * Math.cos(k / N)), t = performance.now(); findCrowns({ n: N, half: 420 }, h, new Uint8Array(N * N).fill(1)); expect(performance.now() - t).toBeLessThan(6000); });
+  it('is quick enough for a forest', () => { const N = 1680, h = new Float32Array(N * N).map((_, k) => 15 + 6 * Math.sin(k * 0.9) * Math.cos(k / N)), t = process.cpuUsage().user; findCrowns({ n: N, half: 420 }, h, new Uint8Array(N * N).fill(1)); /* processor time, so a busy machine does not fail it */ expect((process.cpuUsage().user - t) / 1000).toBeLessThan(6000); });
 });

@@ -3,14 +3,16 @@ export type P2 = [number, number];
 /** A sloping plane, z = a x + b y + c. A plain roof is the lowest of its planes at every point. */
 export type Plane = [number, number, number];
 export type Shape = 'flat' | 'shed' | 'gable' | 'hip' | 'mansard' | 'pieces';
-/** A roof too irregular for one shape: square cells, each belonging to one of the planes. Rows run north. */
-export interface Pieces { x0: number; y0: number; step: number; w: number; h: number; of: Int16Array }
+/** A roof too irregular for one shape: square cells, each belonging to one of the planes. The grid is turned to the building, along `ux`, `uy`, so steps in the roof run straight. */
+export interface Pieces { x0: number; y0: number; ux: number; uy: number; step: number; w: number; h: number; of: Int16Array; /** Pieces that are really open ground: a yard inside the outline */ yard: boolean[] }
 export interface Roof { shape: Shape; planes: Plane[]; pieces?: Pieces }
 export interface Samples { x: number[]; y: number[]; z: number[] }
 
 export const on = (p: Plane, x: number, y: number) => p[0] * x + p[1] * y + p[2];
+/** The piece over a point, the nearest one for points outside. */
+export const pieceAt = (q: Pieces, x: number, y: number) => { const s = x * q.ux + y * q.uy, t = -x * q.uy + y * q.ux, i = Math.max(0, Math.min(q.w - 1, Math.floor((s - q.x0) / q.step))), j = Math.max(0, Math.min(q.h - 1, Math.floor((t - q.y0) / q.step))); return Math.max(0, q.of[j * q.w + i]); };
 export function roofAt(r: Roof, x: number, y: number): number {
-  const q = r.pieces; if (q) { const i = Math.max(0, Math.min(q.w - 1, Math.floor((x - q.x0) / q.step))), j = Math.max(0, Math.min(q.h - 1, Math.floor((y - q.y0) / q.step))); return on(r.planes[Math.max(0, q.of[j * q.w + i])], x, y); }
+  if (r.pieces) return on(r.planes[pieceAt(r.pieces, x, y)], x, y);
   let z = 1e9; for (const p of r.planes) z = Math.min(z, on(p, x, y)); return z;
 }
 /** Main direction of an outline: long walls count most, and a wall and its neighbour at a right angle agree. */
@@ -51,19 +53,18 @@ export function fitRoof(s: Samples, b: Box): { roof: Roof; off: number; missed: 
 
 /**
  * For churches, stepped blocks and anything with wings: grow flat pieces out of the smoothest spots,
- * the way one would peel a paper model. `z` holds heights on a grid, NaN where there is nothing to go by;
- * `inside` marks the cells that need a roof at all.
+ * the way one would peel a paper model. `z` holds heights on a grid turned by `ux`, `uy`, NaN where there is nothing to go by.
  */
-export function peel(x0: number, y0: number, step: number, w: number, h: number, z: Float32Array, inside: Uint8Array): Roof | null {
-  const N = w * h, of = new Int16Array(N).fill(-1), planes: Plane[] = [], X = (c: number) => x0 + ((c % w) + 0.5) * step, Y = (c: number) => y0 + (Math.floor(c / w) + 0.5) * step, near = [1, -1, w, -w], side = (c: number, d: number) => { const e = c + d; return e < 0 || e >= N || (d === 1 && e % w === 0) || (d === -1 && c % w === 0) ? -1 : e; };
+export function peel(x0: number, y0: number, ux: number, uy: number, step: number, w: number, h: number, z: Float32Array): Roof | null {
+  const N = w * h, of = new Int16Array(N).fill(-1), planes: Plane[] = [], S = (c: number) => x0 + ((c % w) + 0.5) * step, T = (c: number) => y0 + (Math.floor(c / w) + 0.5) * step, X = (c: number) => S(c) * ux - T(c) * uy, Y = (c: number) => S(c) * uy + T(c) * ux, near = [1, -1, w, -w], side = (c: number, d: number) => { const e = c + d; return e < 0 || e >= N || (d === 1 && e % w === 0) || (d === -1 && c % w === 0) ? -1 : e; };
   const local = new Array<Plane | null>(N).fill(null), rough = new Float32Array(N).fill(1e9), order: number[] = [];
   // sums for a running plane fit, about the middle of the building to keep the numbers small
-  const mx = x0 + (w * step) / 2, my = y0 + (h * step) / 2; class Sum { n = 0; x = 0; y = 0; z = 0; xx = 0; xy = 0; yy = 0; xz = 0; yz = 0; add(c: number) { const x = X(c) - mx, y = Y(c) - my, q = z[c]; this.n++; this.x += x; this.y += y; this.z += q; this.xx += x * x; this.xy += x * y; this.yy += y * y; this.xz += x * q; this.yz += y * q; } plane(): Plane { const { n } = this, a = this.xx - (this.x * this.x) / n, b = this.xy - (this.x * this.y) / n, d = this.yy - (this.y * this.y) / n, e = this.xz - (this.x * this.z) / n, f = this.yz - (this.y * this.z) / n, D = a * d - b * b; let p = 0, q = 0; if (D > 1e-6 * n * n) { p = (e * d - f * b) / D; q = (a * f - b * e) / D; } return [p, q, this.z / n - p * (this.x / n + mx) - q * (this.y / n + my)]; } }
+  const mid0 = Math.floor(h / 2) * w + Math.floor(w / 2), mx = X(mid0), my = Y(mid0); class Sum { n = 0; x = 0; y = 0; z = 0; xx = 0; xy = 0; yy = 0; xz = 0; yz = 0; add(c: number) { const x = X(c) - mx, y = Y(c) - my, q = z[c]; this.n++; this.x += x; this.y += y; this.z += q; this.xx += x * x; this.xy += x * y; this.yy += y * y; this.xz += x * q; this.yz += y * q; } plane(): Plane { const { n } = this, a = this.xx - (this.x * this.x) / n, b = this.xy - (this.x * this.y) / n, d = this.yy - (this.y * this.y) / n, e = this.xz - (this.x * this.z) / n, f = this.yz - (this.y * this.z) / n, D = a * d - b * b; let p = 0, q = 0; if (D > 1e-6 * n * n) { p = (e * d - f * b) / D; q = (a * f - b * e) / D; } return [p, q, this.z / n - p * (this.x / n + mx) - q * (this.y / n + my)]; } }
   for (let c = 0; c < N; c++) {
     const v = z[c]; if (v !== v) continue; const i = c % w, j = (c / w) | 0, a0 = Math.max(0, i - 2), a1 = Math.min(w - 1, i + 2), b0 = Math.max(0, j - 2), b1 = Math.min(h - 1, j + 2), lim = 1.6 * step + 0.4; let n = 0, sx = 0, sy = 0, sz = 0, xx = 0, xy = 0, yy = 0, xz = 0, yz = 0;
     for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) { const q = z[b * w + a] - v; if (!(q < lim && q > -lim)) continue; const x = (a - i) * step, y = (b - j) * step; n++; sx += x; sy += y; sz += q; xx += x * x; xy += x * y; yy += y * y; xz += x * q; yz += y * q; } if (n < 6) continue;
     const A = xx - (sx * sx) / n, B = xy - (sx * sy) / n, D = yy - (sy * sy) / n, E = xz - (sx * sz) / n, F = yz - (sy * sz) / n, det = A * D - B * B; if (det < 1e-6) continue; const p = (E * D - F * B) / det, q = (A * F - B * E) / det, m = (sz - p * sx - q * sy) / n; let r = 0; for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) { const o = z[b * w + a] - v; if (o < lim && o > -lim) r += Math.abs(m + p * (a - i) * step + q * (b - j) * step - o); }
-    local[c] = [p, q, v + m - p * X(c) - q * Y(c)]; rough[c] = r / n + (25 - n) * 0.012; order.push(c);
+    const a = p * ux - q * uy, d = p * uy + q * ux; local[c] = [a, d, v + m - a * X(c) - d * Y(c)]; rough[c] = r / n + (25 - n) * 0.012; order.push(c);
   }
   order.sort((a, b) => rough[a] - rough[b]); const least = Math.max(6, 10 / (step * step));
   for (const seed of order) { if (of[seed] >= 0 || rough[seed] > 0.6) continue; const id = planes.length, s = new Sum(); let p = local[seed]!, next = 8, q = [seed]; of[seed] = id; s.add(seed); const got = [seed];
@@ -73,5 +74,9 @@ export function peel(x0: number, y0: number, step: number, w: number, h: number,
   if (!planes.length) { const v: number[] = []; for (const q of z) if (q === q) v.push(q); if (!v.length) return null; planes.push([0, 0, middle(v)]); for (let c = 0; c < N; c++) if (z[c] === z[c]) of[c] = 0; }
   const seen = new Uint8Array(N); for (let c = 0; c < N; c++) { if (of[c] >= 0 || seen[c] || !(z[c] === z[c])) continue; const l = [c]; seen[c] = 1; for (let q = 0; q < l.length; q++) for (const d of near) { const e = side(l[q], d); if (e >= 0 && !seen[e] && of[e] < 0 && z[e] === z[e] && Math.abs(z[e] - z[c]) < 2.5) { seen[e] = 1; l.push(e); } } const m = middle(l.map((e) => z[e])); let gap = 1e9; for (const e of l) for (const d of near) { const f = side(e, d); if (f >= 0 && of[f] >= 0) gap = Math.min(gap, Math.abs(on(planes[of[f]], X(e), Y(e)) - m)); } if (l.length * step * step >= 5 && gap > 1.5 && gap < 1e9) { for (const e of l) of[e] = planes.length; planes.push([0, 0, m]); } }
   let edge: number[] = []; for (let c = 0; c < N; c++) if (of[c] >= 0) edge.push(c); while (edge.length) { const r: number[] = []; const pick = new Map<number, number>(); for (const c of edge) for (const d of near) { const e = side(c, d); if (e < 0 || of[e] >= 0) continue; const known = z[e] === z[e], a = pick.get(e); if (a === undefined || (known && Math.abs(on(planes[of[c]], X(e), Y(e)) - z[e]) < Math.abs(on(planes[a], X(e), Y(e)) - z[e]))) pick.set(e, of[c]); } for (const [e, k] of pick) { of[e] = k; r.push(e); } edge = r; }
-  void inside; return { shape: 'pieces', planes, pieces: { x0, y0, step, w, h, of } };
+  // even out the borders: a cell may change sides where that fits its height about as well and most neighbours agree
+  const ls = new Int16Array(9), vs = new Float32Array(9); for (let k = 0; k < 5; k++) { let moved = 0; for (let c = 0; c < N; c++) {
+    const i = c % w, j = (c / w) | 0, own = of[c]; let n = 1; ls[0] = own; vs[0] = 0; for (let b = j > 0 ? j - 1 : 0; b <= j + 1 && b < h; b++) for (let a = i > 0 ? i - 1 : 0; a <= i + 1 && a < w; a++) { const e = b * w + a; if (e === c) continue; const l = of[e], v = a === i || b === j ? 1 : 0.6; let q = 0; while (q < n && ls[q] !== l) q++; if (q === n) { ls[n] = l; vs[n++] = 0; } vs[q] += v; } if (n === 1) continue;
+    const known = z[c] === z[c], x = X(c), y = Y(c); let best = own, low = 1e9; for (let q = 0; q < n; q++) { const cost = (known ? Math.min(2.2, Math.abs(on(planes[ls[q]], x, y) - z[c])) : 0) - 0.3 * vs[q] - (q ? 0 : 0.02); if (cost < low) { low = cost; best = ls[q]; } } if (best !== own) { of[c] = best; moved++; } } if (moved < N * 0.002) break; }
+  return { shape: 'pieces', planes, pieces: { x0, y0, ux, uy, step, w, h, of, yard: planes.map(() => false) } };
 }
