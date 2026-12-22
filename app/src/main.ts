@@ -33,12 +33,15 @@ const cam = segmented<CamMode>('Camera', [['chase', 'Behind'], ['rider', 'Helmet
 const hint = h('p', { class: 'hint', hidden: true });
 const again = h('button', { type: 'button', class: 'round', 'aria-label': 'Start again', title: 'Start again (R)', onclick: () => begin() }, icon('restart'));
 const hideB = h('button', { type: 'button', class: 'round', 'aria-label': 'Hide the controls', title: 'Hide everything but the picture (H)', onclick: () => panels() }, icon('hide'));
-const picks = [menu('Speed', rates.el), menu('View', cam.el, '12345'), menu('Rider', who.el)];
-/** Room for more buttons in the dock: sound, replay, sharing. Keep it the dock's last child. */
-const tools = h('div', { class: 'tools' });
-const dock = h('div', { class: 'dock', role: 'group', 'aria-label': 'Ride controls' }, again, playB, time, clock, ...picks, hideB, tools);
-/** Room for more under the speed and grip, for example when to brake. */
-const cues = h('div', { class: 'cues' }); hud.append(cues);
+/** What is played, and where in it. */
+const playline = h('div', { class: 'playline' }, again, playB, time, clock);
+/** Everything else in the dock. More choices and buttons (sound, sharing) go in here. Keep it the dock's last child. */
+const tools = h('div', { class: 'tools' }, menu('Speed', rates.el, 'speeds'), menu('View', cam.el, 'views', '12345'), menu('Rider', who.el, 'riders'), hideB);
+/** An extra line at the top of the dock, for example with switches for the rider's own ride. */
+const extras = h('div', { class: 'extras slot' });
+const dock = h('div', { class: 'dock', role: 'group', 'aria-label': 'Ride controls' }, extras, playline, tools);
+/** Room for more under the speed and grip. */
+const cues = h('div', { class: 'cues slot' }); hud.append(cues);
 const loadT = h('p', { 'aria-live': 'polite' }), loadB = h('i'), loading = h('div', { class: 'loading', hidden: true }, h('div', {}, h('div', { class: 'brand' }, h('i', { class: 'post' }), 'Building the bend'), loadT, h('div', { class: 'bar' }, loadB))), credit = h('p', { class: 'credit' });
 const panel = new Panel(c, (w) => changed(w), { map: () => toMap(), flip: () => { flip = !flip; tele.forget(); build(); begin(); }, paint: (x) => { rig.colour(x); shards.paint.set(x); } }), tele = new Telemetry((t) => { if (live) return; playing = false; seek(t); icons(); }), picker = new Picker((la, lo, hint) => open(la, lo, hint));
 const ride = h('div', { class: 'ride', hidden: true }), card = new ResultCard({ again: () => { begin(); canvas.focus(); }, replay: () => { seek(0); playing = true; icons(); canvas.focus(); } });

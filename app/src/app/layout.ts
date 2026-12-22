@@ -14,9 +14,9 @@ type Side = 'left' | 'right';
 const DRAWERS: Record<Side, { name: string; key: string }> = { left: { name: 'Settings', key: 'o' }, right: { name: 'Ride data', key: 'i' } };
 
 /** Folds a row of choices into one button that shows the current choice. The row itself keeps working as before. */
-export function menu(label: string, seg: HTMLElement, keys = ''): HTMLElement {
+export function menu(label: string, seg: HTMLElement, name: string, keys = ''): HTMLElement {
   const now = h('b'), pop = h('div', { class: 'pop', hidden: true }, seg), all = () => [...seg.children] as HTMLElement[], chosen = () => all().find((b) => b.getAttribute('aria-checked') === 'true');
-  const button = h('button', { type: 'button', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: () => show(!!pop.hidden) }, h('span', {}, label), now, icon('more')), el = h('div', { class: 'menu' }, button, pop);
+  const button = h('button', { type: 'button', 'aria-haspopup': 'true', 'aria-expanded': 'false', onclick: () => show(!!pop.hidden) }, h('span', {}, label), now, icon('more')), el = h('div', { class: `menu ${name}` }, button, pop);
   const names = new Map(all().map((b, i) => { const t = b.textContent!; if (keys[i]) b.append(h('kbd', {}, keys[i])); return [b, t]; }));
   const sync = () => { const c = chosen(); now.textContent = (c && names.get(c)) ?? ''; button.setAttribute('aria-label', `${label}: ${now.textContent}`); };
   const show = (on: boolean) => { if (pop.hidden === !on) return; const inside = pop.contains(document.activeElement); pop.hidden = !on; button.setAttribute('aria-expanded', String(on)); if (on) (chosen() ?? all()[0])?.focus(); else if (inside) button.focus(); };
@@ -48,7 +48,7 @@ export interface Now { playing: boolean; live: boolean; t: number; sim: Simulati
  */
 export class RideScreen {
   /** How much of the ride may be drawn: the time watched so far, or everything once it has been seen */ shown = 0;
-  private over: HTMLElement; private bar: Record<Side, HTMLElement>; private want: Record<Side, boolean> = { left: false, right: false }; private wide = matchMedia(BOTH);
+  /** Holds what is drawn over the picture, inset by the open drawers. It lets the pointer through: what goes in here and wants clicks needs `pointer-events: auto`. */ over: HTMLElement; private bar: Record<Side, HTMLElement>; private want: Record<Side, boolean> = { left: false, right: false }; private wide = matchMedia(BOTH);
   private samples: unknown = null; private full = 0; private ended = false; private closed = false; private woke = 0; private ran = 0; private at = [0, 0]; private shift: [number, number] = [0, 0]; private goal: [number, number] = [0, 0]; private key = ''; private stage: HTMLElement;
 
   constructor(private p: Parts) {
@@ -87,7 +87,7 @@ export class RideScreen {
       for (const s of ['left', 'right'] as const) if (k === DRAWERS[s].key) this.open(s, !this.drawer(s).classList.contains('open') || ride.classList.contains('bare'));
       if (k === 'escape') { const s = (['left', 'right'] as const).find((q) => this.drawer(q).contains(t)); if (s) this.open(s, false, true); else if (!card.el.hidden) this.dismiss(); }
     });
-    card.onclose = () => this.dismiss();
+    card.onclose = () => this.dismiss(); new ResizeObserver(() => (this.key = '')).observe(card.el); // the text in it can change its height
   }
   private dismiss() { this.closed = true; if (this.p.card.el.contains(document.activeElement)) this.p.canvas.focus(); }
 
@@ -106,8 +106,8 @@ export class RideScreen {
 
   /** How far the middle of the free part of the picture lies from the middle of the window, in pixels to the right and down. Moves along as a drawer slides or the result comes up. */
   middle(calm: boolean): [number, number] {
-    const { ride, card } = this.p, key = `${ride.className} ${innerWidth} ${card.el.hidden}`;
-    if (key !== this.key) { this.key = key; const css = getComputedStyle(ride), px = (v: string) => parseFloat(css.getPropertyValue(v)) || 0; this.goal = [(px('--l') - px('--r')) / 2, card.el.hidden ? 0 : -card.el.offsetHeight / 2]; }
+    const { ride, card } = this.p, key = `${ride.className} ${ride.dataset.touch} ${innerWidth} ${innerHeight} ${card.el.hidden}`;
+    if (key !== this.key) { this.key = key; const css = getComputedStyle(ride), px = (v: string) => parseFloat(css.getPropertyValue(v)) || 0; this.goal = [(px('--l') - px('--r')) / 2, -(px('--b') + (card.el.hidden ? 0 : card.el.offsetHeight)) / 2]; }
     for (const i of [0, 1] as const) { const to = this.goal[i], d = to - this.shift[i]; this.shift[i] = calm || Math.abs(d) < 0.5 ? to : this.shift[i] + d * 0.2; } return this.shift;
   }
 }
