@@ -4,6 +4,7 @@ import { BUILT, GREEN, LOOSE, OPEN, PAVED, RAIL, ROAD, WATER, type Cover as Kind
 import type { Ground } from '../world/ground';
 import type { Place } from '../world/place';
 import { NEAR } from '../world/place';
+import { slim } from '../world/crowns';
 import type { Plant } from '../world/vegetation';
 import type { Foliage, Pair } from './assets';
 import { U } from './materials';
@@ -95,12 +96,13 @@ export function plant(place: Place, gr: Ground, corner: number, plants: Plant[],
   const G = new THREE.Group(), N = 560, half = NEAR, cell = (2 * half) / N, small = new OffscreenCanvas(N, N), sg = small.getContext('2d', { willReadFrequently: true })!; sg.imageSmoothingQuality = 'high'; sg.drawImage(place.near.canvas, 0, 0, N, N); const px = sg.getImageData(0, 0, N, N).data, R = tex.rng(77), mask = new Uint8Array(N * N * 4);
   const at = (x: number, y: number) => { const u = Math.max(0, Math.min(N - 1, ((x + half) / cell) | 0)), v = Math.max(0, Math.min(N - 1, ((half - y) / cell) | 0)); return (v * N + u) * 4; }, lumOf = (i: number) => (px[i] + px[i + 1] + px[i + 2]) / 3;
   const way: [number, number][] = []; for (let i = 0; i < place.road.n; i += 5) way.push([place.road.x[i], place.road.y[i]]); const route = (x: number, y: number) => { let b = 1e9; for (const [p, q] of way) { const d = (x - p) ** 2 + (y - q) ** 2; if (d < b) b = d; } return Math.sqrt(b); };
+  /* the trees added between the measured ones are mostly hidden behind them: fewer of those get every leaf */ const close = (p: Plant, d: number, m: number) => d < (p.source === 'estimated' ? Math.min(m, 12) : m);
   const near = { con: [[], []] as Spot[][], leaf: [] as Spot[], bush: [] as Spot[] }, away = { a: [] as Spot[], b: [] as Spot[], c: [] as Spot[], tall: [] as Spot[], young: [] as Spot[], leaf: [] as Spot[], bush: [[], []] as Spot[][] };
   for (const p of plants) {
     const r1 = R(), r2 = R(), a = R() * 6.2832, d = route(p.x, p.y), z = gr.height(p.x, p.y) - 0.1, i = at(p.x, p.y); if (p.h > 2.5) { const s = Math.max(1, Math.round(p.r / cell)); for (let v = -s; v <= s; v++) for (let u = -s; u <= s; u++) { const q = at(p.x + u * cell, p.y + v * cell); mask[q] = Math.max(mask[q], 255 - Math.hypot(u, v) * (150 / s)); } } void i;
     if (p.kind === 'bush') { const t = { x: p.x, y: p.y, z: z - 0.05 * p.h, h: p.h * 1.12, w: p.r * 2.3, a }; if (d < 15) near.bush.push(t); else away.bush[r1 < 0.5 ? 0 : 1].push({ ...t, w: t.w * WIDE }); }
-    else if (p.kind === 'conifer') { const slim = p.h < 11 || d < 9; if (d < 19) near.con[slim ? 0 : 1].push({ x: p.x, y: p.y, z, h: p.h, w: p.h * (slim ? 1.15 : 0.95) * (0.9 + r1 * 0.25), a }); else if (r2 < 0.8) (p.h < 11 ? away.a : r2 < 0.45 ? away.b : away.c).push({ x: p.x, y: p.y, z, h: p.h, w: p.h * (p.h < 11 ? 1.15 : 0.95) * (0.9 + r1 * 0.25) * SPAN, a }); else if (p.h < 12) away.young.push({ x: p.x, y: p.y, z, h: p.h * f.young.pad, w: p.h * f.young.pad * f.young.aspect * (0.95 + r1 * 0.25), a }); else away.tall.push({ x: p.x, y: p.y, z, h: p.h * f.tall.pad, w: p.h * f.tall.pad * f.tall.aspect * (0.95 + r1 * 0.3), a }); }
-    else { const t = { x: p.x, y: p.y, z, h: p.h, w: p.r * 3, a }; if (d < 17) near.leaf.push(t); else away.leaf.push({ ...t, h: p.h * f.broad.pad, w: Math.max(p.r * 2.6, p.h * 0.7) }); }
+    else if (p.kind === 'conifer') { const leafy = p.h < 11 || d < 9, wide = slim(p.h, p.r); if (close(p, d, 19)) near.con[leafy ? 0 : 1].push({ x: p.x, y: p.y, z, h: p.h, w: p.h * (leafy ? 1.15 : 0.95) * (0.9 + r1 * 0.25) * wide, a }); else if (r2 < 0.8) (p.h < 11 ? away.a : r2 < 0.45 ? away.b : away.c).push({ x: p.x, y: p.y, z, h: p.h, w: p.h * (p.h < 11 ? 1.15 : 0.95) * (0.9 + r1 * 0.25) * SPAN * wide, a }); else if (p.h < 12) away.young.push({ x: p.x, y: p.y, z, h: p.h * f.young.pad, w: p.h * f.young.pad * f.young.aspect * (0.95 + r1 * 0.25) * wide, a }); else away.tall.push({ x: p.x, y: p.y, z, h: p.h * f.tall.pad, w: p.h * f.tall.pad * f.tall.aspect * (0.95 + r1 * 0.3) * wide, a }); }
+    else { const t = { x: p.x, y: p.y, z, h: p.h, w: p.r * 3, a }; if (close(p, d, 17)) near.leaf.push(t); else away.leaf.push({ ...t, h: p.h * f.broad.pad, w: Math.max(p.r * 2.6, p.h * (p.source === 'estimated' ? 0.45 : 0.7)) }); }
   }
   const firs = [spruce(3, 0.05), spruce(5, 0.2), spruce(11, 0.32), spruce(8, 0.08), spruce(21, 0.26)], oaks = [broadleaf(3), broadleaf(8)], scrubs = [broadleaf(15, true), broadleaf(19, true)], shot = (keep.shot ??= photograph(r, firs.slice(0, 3), f.bough, f.bark.color, SPAN, 256, 1024)), low = (keep.low ??= photograph(r, scrubs, f.leaves, f.bark.color, WIDE, 512, 512));
   keep.kit = { firs, oaks, scrubs };
