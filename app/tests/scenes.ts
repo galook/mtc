@@ -13,7 +13,7 @@ export const SCENES = (JSON.parse(gunzipSync(readFileSync(new URL('./data/scenes
   const road: RoadPath = { ...q.road, n: q.road.x.length, x: F(q.road.x), y: F(q.road.y), z: F(q.road.z), hdg: F(q.road.hdg), k: F(q.road.k), bank: F(q.road.bank), hw: F(q.road.hw) }, g = q.ground, Z = new Float32Array(g.nx * g.ny).fill(NaN);
   for (const [j, i, ...d] of g.rows) { let z = 0; d.forEach((v, k) => { z += v; Z[j * g.nx + i + k] = z / 20; }); }
   const o = { i: 0, t: 0, d: 0, dist: 0 }, base = (x: number, y: number) => { const u = (x - g.x0) / g.step, v = (y - g.y0) / g.step, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, at = (p: number, r: number) => (p < 0 || r < 0 || p >= g.nx || r >= g.ny ? NaN : Z[r * g.nx + p]), z = (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b; if (z === z) return z; const n = nearest(road, x, y, -1, o); return road.z[n.i]; };
-  return { name: q.name, surface: q.surface, at: q.at, road, base, trees: q.trees.map(([x, y, r, h, k]) => ({ x, y, r, h, kind: ['conifer', 'broadleaf', 'bush'][k] })), rails: q.rails, inside: walls({ osm: { ways: [], trees: [], areas: q.houses }, dem: { height: base } as any }) };
+  return { name: q.name, surface: q.surface, at: q.at, road, base, trees: q.trees.map(([x, y, r, h, k]) => ({ x, y, r, h, kind: ['conifer', 'broadleaf', 'bush'][k] })), rails: q.rails, houses: q.houses, inside: walls({ osm: { ways: [], trees: [], areas: q.houses }, dem: { height: base } as any }) };
 });
 export type Scene = (typeof SCENES)[number];
 /** Rails, stones and trunks, the way view.ts sets them up. */

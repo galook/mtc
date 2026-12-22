@@ -1,6 +1,6 @@
 import { L, type Bike } from '../physics/bike';
 import { depths, limit, LIMITS, soften, stir, tame } from './joints';
-import { inside, type Solid, type Solids } from './solids';
+import { touching, type Solid, type Solids } from './solids';
 import { RUB, type Rub } from './wreck';
 
 /** Rider joints. Positions match tools/blender/rider.py, in the bike's nominal frame. */
@@ -49,7 +49,7 @@ const RAD = [0.14, 0.13, 0.14, 0.09, 0.13, 0.08, 0.06, 0.05, 0.11, 0.075, 0.07, 
 /** The rider after coming off: joints held by fixed-length bones, sliding on the road with cloth-on-asphalt friction. */
 export class Ragdoll {
   /** Things by the road that stop the rider too */ solids: Solids | null = null; private near = new Set<Solid>(); private at = [1e9, 1e9];
-  x: Float64Array; private o: Float64Array; private fix = new Float64Array(NJ * 3); private deep = new Float64Array(LIMITS); private acc = 0; /** Seconds since any part of the body last got anywhere: a tremble on the spot does not count. */ still = 0; private spot = new Float64Array(NJ * 3).fill(1e9);
+  x: Float64Array; private o: Float64Array; private fix = new Float64Array(NJ * 3); private deep = new Float64Array(LIMITS); private acc = 0; /** Seconds since any part of the body last got anywhere: a tremble on the spot does not count. */ still = 0; private spot = new Float64Array(NJ * 3).fill(1e9); private sag = new Float64Array(NJ * 3);
   constructor(x: Float64Array, b: Bike, private height: (x: number, y: number) => number, thrown: boolean, private mu: number) {
     this.x = x; this.o = new Float64Array(x.length); const h = 0.002, u = b.u;
     for (let i = 0; i < NJ; i++) { const rx = x[i * 3] - b.pos[0], ry = x[i * 3 + 1] - b.pos[1], rz = x[i * 3 + 2] - b.pos[2]; let vx = u[0] + u[4] * rz - u[5] * ry, vy = u[1] + u[5] * rx - u[3] * rz, vz = u[2] + u[3] * ry - u[4] * rx; if (thrown) vz += 1.6 + rz; this.o[i * 3] = x[i * 3] - vx * h; this.o[i * 3 + 1] = x[i * 3 + 1] - vy * h; this.o[i * 3 + 2] = x[i * 3 + 2] - vz * h; }
@@ -63,19 +63,19 @@ export class Ragdoll {
     for (let i = 0; i < NJ * 3; i++) { const v = (x[i] - o[i]) * 0.9996; o[i] = x[i]; x[i] += v + (i % 3 === 2 ? -9.81 * h * h : 0); }
     const e = stir(x, o); for (let it = 0; it < 7; it++) { if (it % 2 === 0) limit(x, 0.5, 0.01, this.deep); bones(x); }
     tame(x, o, e); soften(x, o, 0.03);
-    if (this.solids) { if (Math.hypot(x[0] - this.at[0], x[1] - this.at[1]) > 1) { this.solids.near(x[0], x[1], this.near); this.at = [x[0], x[1]]; } if (this.near.size) for (let i = 0; i < NJ; i++) for (const s of this.near) { const p = i * 3, q = inside(s, x[p], x[p + 1], x[p + 2], RAD[i], x[0], x[1]); if (!q) continue; const e = Math.min(q.pen, 0.02); x[p] += q.nx * e; x[p + 1] += q.ny * e; const vx = x[p] - o[p], vy = x[p + 1] - o[p + 1], vn = vx * q.nx + vy * q.ny; o[p] = x[p] - (vx - q.nx * vn) * 0.985 - q.nx * vn * 0.1; o[p + 1] = x[p + 1] - (vy - q.ny * vn) * 0.985 - q.ny * vn * 0.1; } }
+    if (this.solids) { if (Math.hypot(x[0] - this.at[0], x[1] - this.at[1]) > 1) { this.solids.near(x[0], x[1], this.near); this.at = [x[0], x[1]]; } if (this.near.size) for (let i = 0; i < NJ; i++) { const p = i * 3; touching(this.near, x[p], x[p + 1], x[p + 2], RAD[i], x[0], x[1], (_, q) => { const e = Math.min(q.pen, 0.02); x[p] += q.nx * e; x[p + 1] += q.ny * e; const vx = x[p] - o[p], vy = x[p + 1] - o[p + 1], vn = vx * q.nx + vy * q.ny; o[p] = x[p] - (vx - q.nx * vn) * 0.985 - q.nx * vn * 0.1; o[p + 1] = x[p + 1] - (vy - q.ny * vn) * 0.985 - q.ny * vn * 0.1; }); } }
     let lying = 0; for (let i = 0; i < NJ; i++) {
       const p = i * 3; // keep clear of the bike: treat it as a box around the engine and tank
       const rx = x[p] - b.pos[0], ry = x[p + 1] - b.pos[1], rz = x[p + 2] - b.pos[2], lx = R[0] * rx + R[3] * ry + R[6] * rz, ly = R[1] * rx + R[4] * ry + R[7] * rz, lz = R[2] * rx + R[5] * ry + R[8] * rz;
       if (lx > -0.95 && lx < 0.75 && Math.abs(ly) < 0.2 && lz > -0.4 && lz < 0.22) { const s = ly >= 0 ? 1 : -1, e = Math.min(0.006, 0.2 - Math.abs(ly)) * s; x[p] += R[1] * e; x[p + 1] += R[4] * e; x[p + 2] += R[7] * e; }
       const z = this.height(x[p], x[p + 1]) + RAD[i], pen = z - x[p + 2]; if (pen <= 0) continue; lying++;
       const g = 0.25, nx = -(this.height(x[p] + g, x[p + 1]) - this.height(x[p] - g, x[p + 1])) / (2 * g), ny = -(this.height(x[p], x[p + 1] + g) - this.height(x[p], x[p + 1] - g)) / (2 * g), n = Math.hypot(nx, ny, 1), push = pen / n; x[p] += (nx / n) * push; x[p + 1] += (ny / n) * push; x[p + 2] += push / n;
-      const tx = x[p] - o[p], ty = x[p + 1] - o[p + 1], tz = x[p + 2] - o[p + 2], vn = (tx * nx + ty * ny + tz) / n, sx = tx - (vn * nx) / n, sy = ty - (vn * ny) / n, sz = tz - vn / n, sl = Math.hypot(sx, sy, sz); if (sl > 1e-9) { const f = sl < 0.12 * h ? 1 /* what lies still on the ground sticks to it, even on a slope */ : Math.min(1, (this.mu * push) / sl); x[p] -= sx * f; x[p + 1] -= sy * f; x[p + 2] -= sz * f; }
+      const tx = x[p] - o[p], ty = x[p + 1] - o[p + 1], tz = x[p + 2] - o[p + 2], vn = (tx * nx + ty * ny + tz) / n, sx = tx - (vn * nx) / n, sy = ty - (vn * ny) / n, sz = tz - vn / n, sl = Math.hypot(sx, sy, sz); if (sl > 1e-9) { const f = Math.min(1, ((sl < 0.12 * h ? 4 : 1) /* what lies still on the ground sticks to it better, also on a slope */ * this.mu * push) / sl); x[p] -= sx * f; x[p + 1] -= sy * f; x[p + 2] -= sz * f; }
       if (vn > 0) { o[p] += (vn * nx) / n * 0.85; o[p + 1] += (vn * ny) / n * 0.85; o[p + 2] += (vn / n) * 0.85; } // little bounce
     }
-    // Weight and clothes slow a body that is lying down.
+    // A body lying down does not tremble: take out what is quicker than its slow sagging and sliding.
     let fast = 0, far = 0; for (let p = 0; p < NJ * 3; p += 3) { fast = Math.max(fast, Math.hypot(x[p] - o[p], x[p + 1] - o[p + 1], x[p + 2] - o[p + 2])); far = Math.max(far, Math.hypot(x[p] - this.spot[p], x[p + 1] - this.spot[p + 1], x[p + 2] - this.spot[p + 2])); }
-    if (lying > 3 && fast < 1 * h) for (let i = 0; i < NJ * 3; i++) o[i] += (x[i] - o[i]) * 0.02;
+    const calm = lying > 3 && fast < 1 * h, g = this.sag; for (let i = 0; i < NJ * 3; i++) { const v = x[i] - o[i]; g[i] += (v - g[i]) * 0.04; if (calm) o[i] += (v - g[i]) * 0.2; }
     if (far > 0.03) { this.spot.set(x); this.still = 0; } else this.still += h;
   }
 }

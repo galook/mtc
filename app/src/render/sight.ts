@@ -19,7 +19,7 @@ const across = (c: Crown, f: number): number => {
 export class Sight {
   private grid = new Map<number, Crown[]>(); private tiles = new Map<number, Float32Array>(); private mark = 0; private bars = new Map<number, Solid[]>();
   constructor(private height: HeightAt, trees: Tree[] = [], public inside: Inside | null = null, solids: Solids | null = null) {
-    if (solids) for (const s of solids.all()) if (s.what !== 'tree') for (const k of new Set([Math.floor(s.x0 / CELL) * 4096 + Math.floor(s.y0 / CELL), Math.floor(s.x1 / CELL) * 4096 + Math.floor(s.y1 / CELL)])) { const l = this.bars.get(k); if (l) l.push(s); else this.bars.set(k, [s]); }
+    if (solids) for (const s of solids.all()) if (s.what !== 'tree' && s.what !== 'house') /* leaves and houses are looked at below */ for (const k of new Set([Math.floor(s.x0 / CELL) * 4096 + Math.floor(s.y0 / CELL), Math.floor(s.x1 / CELL) * 4096 + Math.floor(s.y1 / CELL)])) { const l = this.bars.get(k); if (l) l.push(s); else this.bars.set(k, [s]); }
     for (const t of trees) {
       const h = t.h ?? Math.max(3, t.r * 4), bush = t.kind === 'bush', cone = t.kind === 'conifer', both = !t.kind;
       const c: Crown = { x: t.x, y: t.y, z: NaN, h: bush ? h * 1.1 : h, wide: t.r * (bush ? 1.4 : 1.3), low: bush ? 0 : cone || both ? 0.06 : 0.14, trunk: bush ? 0 : cone ? h * 0.015 : t.r * 0.066, cone, both, reach: 0, mark: 0 }, R = (c.reach = cone ? h * 0.2 : both ? Math.max(c.wide, h * 0.2) : c.wide);

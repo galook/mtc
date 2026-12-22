@@ -22,7 +22,7 @@ Riding yourself: the ride waits until you press a riding key. Then a card says w
 - `src/physics` the bike, tyres, rider and falls. No graphics, runs in tests.
 - `src/world` turns map data and terrain into a road. `turns.ts` finds the turn that was clicked. `tiles.ts` reads roads and buildings from the map's own tiles, which is what a ride uses when the detailed OpenStreetMap services do not answer.
 - `src/audio` the sound, made from the recorded ride at the playhead. No recordings are used: engine, wind, tyres, scraping, crashes and rain are all synthesised.
-- `src/ride` what a fall does: the rider tumbling, parts breaking off, and hitting guardrails, stones and trees. No graphics either. It also works out the computer's ride in a web worker, so the picture never waits for it.
+- `src/ride` what a fall does: the rider tumbling, parts breaking off, and hitting guardrails, stones, trees and houses. No graphics either. It also works out the computer's ride in a web worker, so the picture never waits for it.
 - `src/render` the 3D picture. `src/app` map, settings, charts and the layout around the picture. The start screen is `cards.ts`, `recent.ts` and `building.ts` in there, its pictures are in `bends`.
 - `server` fetches and keeps map data for the page: `geo.ts` roads, terrain, photos and search, `canopy.ts` tree heights, `reach.ts` the list of hosts it may talk to. The rest of the folder is the server without Vite.
 - `public/scans` scanned surfaces and plants from polyhaven.com (CC0), packed by `tools/textures` from the originals and from `tools/blender/foliage.py`.

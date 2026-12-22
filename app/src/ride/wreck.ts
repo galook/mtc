@@ -1,5 +1,5 @@
 import { L, type Bike } from '../physics/bike';
-import { inside, type Knock, type Solid, type Solids } from './solids';
+import { touching, type Knock, type Solid, type Solids } from './solids';
 
 type V3 = [number, number, number];
 /** A part of the bike that can snap off: which link carries it, its box in the bike's nominal frame, and how much abuse it takes. */
@@ -125,7 +125,7 @@ export class Wreck {
       }
       if (deep > 0.002) for (let k = 0; k < 3; k++) p[k] += n[k] * (deep - 0.002) * 0.25;
     }
-    if (this.solids) for (const s of this.solids.near(p[0], p[1], this.near)) { const o = inside(s, p[0], p[1], p[2], Math.min(b, c) + 0.02, p[0], p[1]); if (!o) continue; const vn = v[0] * o.nx + v[1] * o.ny; if (vn < 0) { v[0] -= o.nx * vn * 1.3; v[1] -= o.ny * vn * 1.3; } p[0] += o.nx * Math.min(0.02, o.pen); p[1] += o.ny * Math.min(0.02, o.pen); }
+    if (this.solids) touching(this.solids.near(p[0], p[1], this.near), p[0], p[1], p[2], Math.min(b, c) + 0.02, p[0], p[1], (_, o) => { const vn = v[0] * o.nx + v[1] * o.ny; if (vn < 0) { v[0] -= o.nx * vn * 1.3; v[1] -= o.ny * vn * 1.3; } p[0] += o.nx * Math.min(0.02, o.pen); p[1] += o.ny * Math.min(0.02, o.pen); });
     for (let k = 0; k < 3; k++) p[k] += v[k] * dt; const [A, B, C, D] = q.q, x = w[0] * dt * 0.5, y = w[1] * dt * 0.5, z = w[2] * dt * 0.5; q.q = [A - x * B - y * C - z * D, B + x * A + y * D - z * C, C + y * A + z * B - x * D, D + z * A + x * C - y * B]; const u = 1 / Math.hypot(...q.q); for (let k = 0; k < 4; k++) q.q[k] *= u;
     if (q.touch) for (let k = 0; k < 3; k++) w[k] *= 1 - 3 * dt; // loose bits flex and rattle to rest instead of rocking for ever
     // Real parts are bent and catch on the ground when they are slow, where a straight box would roll on like a pencil. How far a part still turns counts by its size: a thin lever's spin moves next to nothing.
