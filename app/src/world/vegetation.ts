@@ -1,6 +1,6 @@
 import { loadCanopy, type Canopy } from './canopy';
 import { fillRings, findCrowns, grow, usual, widest, type Grid } from './crowns';
-import type { Osm, OsmTree } from './geo';
+import type { Ortho, Osm, OsmTree } from './geo';
 import type { Ground } from './ground';
 import { NEAR, type Place } from './place';
 
@@ -35,8 +35,8 @@ export function layPlants(s: Site): Plant[] {
   const known = (t: OsmTree, h: number): Plant['kind'] => { const q = needles(t.tags); return q === null ? (R() < 0.1 ? 'conifer' : 'broadleaf') : q && h > 1.5 ? 'conifer' : 'broadleaf'; }, tall = (t: OsmTree) => { const v = parseFloat(t.tags.height ?? ''); return v > 1 && v < 60 ? v : NaN; };
 
   if (survey) {
-    const { h, green } = survey, wall = grow(g, built, 1), ok = new Uint8Array(n * n), exact = survey.source === 'world';
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const c = j * n + i; if (wall[c] || h[c] < 1) continue; if (exact) ok[c] = 1; else if (green) ok[c] = green[c] > (wood[c] ? -0.1 : 0.05) ? 1 : 0; else if (!s.photo || wood[c]) ok[c] = 1; else { const [r, q, b] = s.photo(-half + (i + 0.5) / k, half - (j + 0.5) / k); ok[c] = 2 * q - r - b > 0 || r + q + b < 170 ? 1 : 0; } }
+    const { h, green } = survey, wall = grow(g, built, 1), ok = new Uint8Array(n * n), exact = survey.source === 'world' || survey.source === 'es';
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const c = j * n + i; if (wall[c] || h[c] < 1 || h[c] > 62) continue; if (exact) ok[c] = 1; else if (green) ok[c] = green[c] > (wood[c] ? -0.1 : 0.05) ? 1 : 0; else if (!s.photo || wood[c]) ok[c] = 1; else { const [r, q, b] = s.photo(-half + (i + 0.5) / k, half - (j + 0.5) / k); ok[c] = 2 * q - r - b > 0 || r + q + b < 170 ? 1 : 0; } }
     const crowns = findCrowns(g, h, ok), owner = new Map<number, OsmTree[]>(), alone: OsmTree[] = [], near = new Map<number, number[]>(), key = (x: number, y: number) => Math.floor((x + half) / 10) * 1000 + Math.floor((y + half) / 10);
     crowns.forEach((c, i) => { const q = key(c.x, c.y); (near.get(q) ?? near.set(q, []).get(q)!).push(i); });
     for (const t of mapped) { let best = -1, bd = 1e9; for (let a = -10; a <= 10; a += 10) for (let b = -10; b <= 10; b += 10) for (const i of near.get(key(t.x + a, t.y + b)) ?? []) { const c = crowns[i], d = Math.hypot(c.x - t.x, c.y - t.y); if (c.h >= 2 && d < Math.max(2.5, c.r + 0.7) && d - c.r * 0.5 < bd) { bd = d - c.r * 0.5; best = i; } } if (best < 0) alone.push(t); else (owner.get(best) ?? owner.set(best, []).get(best)!).push(t); }
@@ -63,12 +63,16 @@ export function layPlants(s: Site): Plant[] {
   return plants;
 }
 
+/** Reads the colour of an aerial photo at any point. */
+export function photoOf(o: Ortho, N = 1120): (x: number, y: number) => [number, number, number] {
+  const small = new OffscreenCanvas(N, N), g = small.getContext('2d', { willReadFrequently: true })!, half = o.half; g.imageSmoothingQuality = 'high'; g.drawImage(o.canvas, 0, 0, N, N); const px = g.getImageData(0, 0, N, N).data; return (x, y) => { const u = Math.max(0, Math.min(N - 1, (((x + half) * N) / (2 * half)) | 0)), v = Math.max(0, Math.min(N - 1, (((half - y) * N) / (2 * half)) | 0)), i = (v * N + u) * 4; return [px[i], px[i + 1], px[i + 2]]; };
+}
 /** Where trees and bushes stand: measured where a survey answers, otherwise from the map. */
-export async function placePlants(place: Place, gr: Ground): Promise<Vegetation> {
-  const N = 1120, half = NEAR, small = new OffscreenCanvas(N, N), sg = small.getContext('2d', { willReadFrequently: true })!; sg.imageSmoothingQuality = 'high'; sg.drawImage(place.near.canvas, 0, 0, N, N); const px = sg.getImageData(0, 0, N, N).data, road = place.road;
-  const survey = await loadCanopy(place.frame, half), plants = layPlants({
+export async function placePlants(place: Place, gr: Ground, seen?: Canopy | null, photo?: Site['photo']): Promise<Vegetation> {
+  const half = NEAR, road = place.road, look = photo ?? photoOf(place.near);
+  const survey = seen === undefined ? await loadCanopy(place.frame, half) : seen, plants = layPlants({
     half, lat: place.frame.lat, altitude: place.altitude, osm: place.osm, survey, clear: (x, y) => Math.min(gr.edge(x, y)?.e ?? 99, gr.sideEdge(x, y)),
     away: (x, y) => { let b = 1e9; for (let i = 0; i < road.n; i += 8) b = Math.min(b, Math.hypot(x - road.x[i], y - road.y[i])); return b; },
-    photo: (x, y) => { const u = Math.max(0, Math.min(N - 1, (((x + half) * N) / (2 * half)) | 0)), v = Math.max(0, Math.min(N - 1, (((half - y) * N) / (2 * half)) | 0)), i = (v * N + u) * 4; return [px[i], px[i + 1], px[i + 2]]; },
+    photo: look,
   }); return { plants, credit: survey?.credit ?? '' };
 }

@@ -71,24 +71,28 @@ export async function ortho(f: Frame, src: string, max: number, half: number, ta
 }
 
 export interface OsmWay { id: number; tags: Record<string, string>; pts: [number, number][]; nodes: number[] }
-export interface OsmArea { tags: Record<string, string>; /** Outline runs off the loaded map, so its shape is unknown here. */ partial?: boolean; outer: [number, number][][]; inner: [number, number][][] }
+export interface OsmArea { tags: Record<string, string>; /** Outline runs off the loaded map, so its shape is unknown here. */ partial?: boolean; /** The ridden road runs through this building */ through?: boolean; outer: [number, number][][]; inner: [number, number][][] }
 /** A single tree on the map; the tags may hold its kind and height. */
 export interface OsmTree { x: number; y: number; tags: Record<string, string> }
-export interface Osm { ways: OsmWay[]; areas: OsmArea[]; trees: OsmTree[] }
+/** Any other single object on the map: a lamp, a crossing, a pole. */
+export interface OsmPoint { id: number; x: number; y: number; tags: Record<string, string> }
+export interface Osm { ways: OsmWay[]; areas: OsmArea[]; trees: OsmTree[]; /** Missing where only the map's own tiles answered */ points?: OsmPoint[] }
 export async function loadOsm(f: Frame, half: number): Promise<Osm> {
   const [s, w] = f.toLatLon(-half, -half), [n, e] = f.toLatLon(half, half), r = await fetch(`/geo/osm?bbox=${[s, w, n, e].map((v) => v.toFixed(5)).join(',')}`, { signal: AbortSignal.timeout(13000) }); if (!r.ok) throw new Error((await r.text()).slice(0, 160) || 'The map service did not answer. Try again in a moment.');
   return parseOsm(f, (await r.json()).elements);
 }
+/** Closed lines with one of these are ground or buildings, not just a loop of road or fence. */
+const isArea = (t: Record<string, string>) => !!(t.natural || t.landuse || t.building || t.leisure || t.amenity || t['area:highway'] || t.place === 'square' || t.waterway === 'riverbank' || /^(platform|station)$/.test(t.railway ?? '') || (t.area === 'yes' && (t.highway || t.railway || t.man_made)));
 export function parseOsm(f: Frame, els: any[]): Osm {
-  const N = new Map<number, [number, number]>(), W = new Map<number, OsmWay>(), trees: OsmTree[] = [];
-  for (const e of els) if (e.type === 'node') { const p = f.toLocal(e.lat, e.lon); N.set(e.id, p); if (e.tags?.natural === 'tree') trees.push({ x: p[0], y: p[1], tags: e.tags }); }
+  const N = new Map<number, [number, number]>(), W = new Map<number, OsmWay>(), trees: OsmTree[] = [], points: OsmPoint[] = [];
+  for (const e of els) if (e.type === 'node') { const p = f.toLocal(e.lat, e.lon); N.set(e.id, p); if (e.tags?.natural === 'tree') trees.push({ x: p[0], y: p[1], tags: e.tags }); else if (e.tags) points.push({ id: e.id, x: p[0], y: p[1], tags: e.tags }); }
   for (const e of els) if (e.type === 'way' && e.nodes) { const nodes = e.nodes.filter((i: number) => N.has(i)), old = W.get(e.id); if (!old || (e.tags && !Object.keys(old.tags).length)) W.set(e.id, { id: e.id, tags: e.tags ?? {}, nodes, pts: nodes.map((i: number) => N.get(i)!) }); }
   const areas: OsmArea[] = [];
-  for (const w of W.values()) if (w.nodes.length > 3 && w.nodes[0] === w.nodes[w.nodes.length - 1] && (w.tags.natural || w.tags.landuse || w.tags.building)) areas.push({ tags: w.tags, outer: [w.pts], inner: [] });
-  for (const e of els) if (e.type === 'relation' && e.tags?.type === 'multipolygon' && (e.tags.natural || e.tags.landuse || e.tags.building)) {
+  for (const w of W.values()) if (w.nodes.length > 3 && w.nodes[0] === w.nodes[w.nodes.length - 1] && isArea(w.tags)) areas.push({ tags: w.tags, outer: [w.pts], inner: [] });
+  for (const e of els) if (e.type === 'relation' && e.tags?.type === 'multipolygon' && isArea(e.tags)) {
     const ring = (role: string) => stitch((e.members ?? []).filter((m: any) => m.type === 'way' && (m.role || 'outer') === role).map((m: any) => W.get(m.ref)).filter(Boolean) as OsmWay[]); const outer = ring('outer'), all = (e.members ?? []).filter((m: any) => m.type === 'way').every((m: any) => W.get(m.ref)?.pts.length); areas.push({ tags: e.tags, outer, inner: ring('inner'), partial: !all });
   }
-  return { ways: [...W.values()], areas, trees };
+  return { ways: [...W.values()], areas, trees, points };
 }
 function stitch(ws: OsmWay[]): [number, number][][] {
   const left = ws.map((w) => w.nodes.map((n, i) => [n, w.pts[i]] as const)), out: [number, number][][] = [];
