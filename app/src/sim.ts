@@ -24,6 +24,8 @@ export function applyConditions(c: Conditions): BikeParams {
   const p = r1200gs(), d = c.riderMass - 72;
   p.m.rider += d * 0.47; p.m.main += d * 0.53 + c.luggage; p.riderLowerMass += d * 0.53;
   if (c.luggage) p.p.mainCg = [p.p.mainCg[0] - (c.luggage * 0.55) / p.m.main, p.p.mainCg[1] + (c.luggage * 0.4) / p.m.main];
+  // weight behind the rear axle makes the bike answer the bars more sharply at speed: with an unladen rider's grip on them it would weave until it fell
+  if (p.gains) p.gains = p.gains.map(([v, P, ...rest]) => [v, P * (1 - 0.005 * c.luggage), ...rest]);
   const f = Math.sqrt(2.5 / Math.max(1, c.pressure)); // softer carcass: longer relaxation, softer radially
   for (const t of [p.front, p.rear]) { t.radialK /= f * f; t.relax = t.relax.map((x) => x * f) as [number, number, number]; }
   p.aero.rho = 1.225 * (288 / (273 + c.airT));

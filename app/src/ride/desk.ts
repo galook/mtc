@@ -11,7 +11,7 @@ export interface Course { road: RoadPath; cornerAt: number }
 export type ToWorker = { land: Land } | { course: Course } | { id: number; lane: string; ask: Ask } | { drop: string };
 export interface FromWorker { id: number; ride: Ridden | null; error?: string }
 
-/** Rides one after another, the newest request of each lane only. Checks for news every simulated second, so an overtaken ride stops at once. */
+/** Rides one after another, the newest request of each lane only. Looks for news every 40 ms or so, so an overtaken ride stops almost at once. */
 export class Desk {
   private land: Land | null = null; private ground: Ground | null = null; private course: Course | null = null; private sim: Simulation | null = null;
   private queue: { id: number; lane: string; ask: Ask }[] = []; private busy = false;
@@ -35,8 +35,8 @@ export class Desk {
     while (this.queue.length) {
       const job = this.queue[0]; let ride: Ridden | null = null, error: string | undefined;
       try {
-        const s = (this.sim ??= this.make()); ready(s, job.ask); let kept = true;
-        for (const _ of riding(s)) { await this.pause(); if (!this.queue.includes(job)) { kept = false; break; } }
+        const s = (this.sim ??= this.make()); ready(s, job.ask); let kept = true, seen = performance.now();
+        for (const _ of riding(s)) { if (performance.now() - seen < 40) continue; await this.pause(); seen = performance.now(); if (!this.queue.includes(job)) { kept = false; break; } }
         if (kept) ride = ridden(s);
       } catch (e) { error = e instanceof Error ? e.message : String(e); }
       this.queue = this.queue.filter((q) => q !== job); if (ride || error) this.send({ id: job.id, ride, error });
