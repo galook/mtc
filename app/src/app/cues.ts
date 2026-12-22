@@ -67,14 +67,14 @@ export class Cues {
     if (before) {
       const left = (brakePoint(this.line, z, v, ds) - i) * ds, fast = v > z.v + (this.done ? 2.2 : 0.8); if (fast) c.dist = Math.max(0, left);
       if (!this.braking && fast && left <= v * REACT) this.braking = true;
-      if (this.braking && v <= z.v + 0.25 + over) { this.braking = false; this.done = true; }
+      if (this.braking && v <= z.v + 0.25 + over * 1.15) { this.braking = false; this.done = true; }
       if (this.braking) { c.act = 'brake'; c.to = z.v; c.dist = 0; c.hard = clamp((v * v - z.v * z.v) / (2 * Math.max(2, (z.at - i) * ds)) / (this.line.mu * 9.81), 0, 1); return c; }
       if (was === 'brake' || (was === 'ease' && slowing > 1)) { c.act = 'ease'; c.to = z.v; return c; }
       if (left < v * 2.2 && v > z.v - 0.6 && v < to + OVER) { c.act = 'hold'; c.to = this.done ? z.v : Math.max(z.v, Math.min(v, z.v0)); return c; }
     }
     // everywhere else: stay with the plan. With the braking done and the bend close there is no point in speeding up again
     if (before && this.done && (z.at - i) * ds < v * 4) to = Math.min(to, z.v); c.to = to;
-    if (v > to + (was === 'brake' ? 0.4 + over : OVER)) c.act = 'brake'; else if (v < to - (was === 'throttle' ? 0.3 : 0.9)) c.act = 'throttle'; else c.act = was === 'brake' || (was === 'ease' && slowing > 1) ? 'ease' : 'hold';
+    if (v > to + (was === 'brake' ? 0.4 + over : OVER)) c.act = 'brake'; else if (v < to - (was === 'throttle' ? 0.2 : Math.min(0.9, 0.1 * to))) c.act = 'throttle'; else c.act = was === 'brake' || (was === 'ease' && slowing > 1) ? 'ease' : 'hold';
     if (c.act === 'brake') { c.dist = 0; c.hard = 0.2; }
     return c;
   }
