@@ -40,9 +40,11 @@ const text = (v: number, decimals: number) => String(Number(v.toFixed(decimals))
 const number = (s: string | undefined, min: number, max: number, decimals: number) => (/^-?\d{1,6}(\.\d{1,12})?$/.test(s ?? '') ? Number(Math.max(min, Math.min(max, Number(s))).toFixed(decimals)) + 0 : undefined);
 const oneOf = <T extends string>(s: string | null, all: Record<T, unknown>) => (s !== null && Object.hasOwn(all, s) ? (s as T) : undefined);
 
+/** The part of a link that says which bend it is. A link of its own, with the usual settings. */
+export function writeBend(r: Pick<Bend, 'lat' | 'lon' | 'hint'>): string { const out = [r.lat.toFixed(5), r.lon.toFixed(5)]; if (r.hint) out.push(text(r.hint.from * DEG, 0), text(r.hint.to * DEG, 0)); return out.join(','); }
 export function writeLink(r: Ride, map: FromMap): string {
-  const base: Conditions = { ...defaults(), ...map }, c = r.c, out = [r.lat.toFixed(5), r.lon.toFixed(5)]; if (r.hint) out.push(text(r.hint.from * DEG, 0), text(r.hint.to * DEG, 0));
-  const bits = [out.join(',')], add = (name: string, value: string, usual: string) => { if (value !== usual) bits.push(`${name}=${value}`); };
+  const base: Conditions = { ...defaults(), ...map }, c = r.c;
+  const bits = [writeBend(r)], add = (name: string, value: string, usual: string) => { if (value !== usual) bits.push(`${name}=${value}`); };
   for (const [k, [name, , , decimals]] of Object.entries(NUMBERS) as [NumberKey, (typeof NUMBERS)[NumberKey]][]) add(name, text(c[k], decimals), text(base[k], decimals));
   add('on', c.surface, base.surface); add('side', c.traffic, base.traffic); add('rubber', c.tyreKind, base.tyreKind); add('abs', c.abs ? '1' : '0', base.abs ? '1' : '0'); add('tc', c.tc ? '1' : '0', base.tc ? '1' : '0');
   // a patch that was only just added has no place on the road yet

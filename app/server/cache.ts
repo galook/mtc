@@ -1,5 +1,6 @@
-import { readdir, stat, unlink } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { trouble } from './reach.ts';
 
 /** Only files with the names geo.ts and canopy.ts give them are ever touched: aa/<40 hex digits> and canopy/<40 hex digits>, or what is left of one half written. */
 const FOLDER = /^([0-9a-f]{2}|canopy)$/, FILE = /^[0-9a-f]{40}$/, HALF = /^[0-9a-f]{40}\.[\w.]+$/;
@@ -17,4 +18,9 @@ export async function sweep(dir: string, maxBytes: number, maxDays: number, now 
   }
   if (bytes > maxBytes) for (const e of all.sort((a, b) => a.used - b.used)) { if (bytes <= maxBytes * 0.9) break; if (await drop(e.f)) bytes -= e.size; }
   return { bytes, removed };
+}
+/** Keeps a file, whole or not at all. A full or locked disk only means that the same thing is fetched again next time: whoever asked for it still gets it. */
+export async function keep(f: string, data: Buffer): Promise<void> {
+  const half = `${f}.${process.pid}.${Math.random().toString(36).slice(2)}`;
+  try { await mkdir(dirname(f), { recursive: true }); await writeFile(half, data); await rename(half, f); } catch (e) { trouble('Keeping map data', String((e as Error).message)); await unlink(half).catch(() => {}); }
 }

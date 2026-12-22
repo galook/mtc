@@ -55,7 +55,9 @@ function measureEdges(road: RoadPath, o: Ortho, dem: Dem, fine: boolean): number
 
 /** Terrain near the road and further out, each from the finest survey there is. */
 async function terrain(f: Frame): Promise<Dem> {
-  const dem = new Dem(f), mid = async () => { for (const z of [14, 13, 12]) if ((await dem.load(z, MID + 200)) > 0.5) return; }; await Promise.all([dem.load(16, NEAR + 60), mid(), dem.load(11, FAR + 800)]); dem.base = dem.height(0, 0); return dem;
+  const dem = new Dem(f), mid = async () => { let lost = 0; for (const z of [14, 13, 12]) { const r = await dem.load(z, MID + 200); lost += r.lost; if (r.share > 0.5 || r.lost) break; } return lost; }; const [near, around] = await Promise.all([dem.load(16, NEAR + 60), mid(), dem.load(11, FAR + 800)]);
+  // Without it the road would come out level, or with slopes read from points some 25 m apart, and nobody could tell.
+  if ((near.lost || around) && dem.finest(0, 0) < 12) throw new Error('The map did not load here. Try again in a moment.'); dem.base = dem.height(0, 0); return dem;
 }
 /** The turn at the origin, with the roads around it. What the map showed decides which turn; the detailed data, when it answers, adds width, surface and scenery. */
 async function findTurn(f: Frame, hint: Hint | undefined, side: 'left' | 'right'): Promise<{ turn: Turn; osm: Osm; coarse?: boolean }> {

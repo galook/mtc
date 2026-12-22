@@ -10,11 +10,12 @@ import { recent } from './app/recent';
 import { ResultCard } from './app/result';
 import { overRoad } from './app/results';
 import { Telemetry, toRun } from './app/telemetry';
-import { keepAddress, linkedConditions, readLink, writeLink, type Bend, type Linked } from './app/link';
+import { keepAddress, linkedConditions, readLink, writeBend, writeLink, type Bend, type Linked } from './app/link';
 import { paintIn, pickPaint, Share } from './app/share';
-import { canDraw, lighten, noGraphics } from './app/support';
-import { told } from './app/told';
+import { canDraw, lighten, noGraphics, revive } from './app/support';
+import { OURS, told } from './app/told';
 import { Touch } from './app/touch';
+import { once } from './net';
 import { MATERIALS, defaults, type Conditions } from './physics/conditions';
 import { Sound } from './audio/sound';
 import { Cameras, type CamMode, type Fall } from './render/cameras';
@@ -36,7 +37,7 @@ import type { Extent } from './sim';
 import { loadPlace, type Place } from './world/place';
 import { reversed } from './world/road';
 
-const c: Conditions = defaults(), canvas = h('canvas', { class: 'world', tabIndex: 0, 'aria-label': '3D view of the bend' }), view = new View(canvas), rig = new Rig(), fx = new Effects(); let place: Place | null = null, sim: Simulation | null = null, cams: Cameras | null = null, flip = false, busy = false, booted: Promise<void> | null = null;
+const c: Conditions = defaults(), canvas = h('canvas', { class: 'world', tabIndex: 0, 'aria-label': '3D view of the bend' }), view = new View(canvas), rig = new Rig(), fx = new Effects(); let place: Place | null = null, sim: Simulation | null = null, cams: Cameras | null = null, flip = false, busy = false, ready = false;
 let mode: Mode = 'auto', T = 0, rate = 1, playing = false, live = false, lastFx: THREE.Vector3 | null = null; const scars = new Scars(), shards = new Shards(), calm = matchMedia('(prefers-reduced-motion: reduce)'); let fxT = 0; const rain = new Rain(), path = new PathLine('#f0a04b'), oldPath = new PathLine('#d8d8dc');
 
 // ---- layout
@@ -67,13 +68,21 @@ const building = new Building(loading, loadT, loadB);
 const coach = new Coach(view, () => { begin(); canvas.focus(); });
 coach.mount(stage, dock);
 
-const boot = () => (booted ??= (async () => { await view.init(); await rig.load(applyConditions(c)); rig.colour('#a3130f'); shards.paint.set('#a3130f'); view.root.add(rig.group, path.mesh, oldPath.mesh, scars.mesh, shards.mesh); view.scene.add(fx.mesh, rain.mesh); })());
+/** Everything a ride needs besides the map. What did not load is tried again with the next bend, what did is not done twice. */
+const scenery = once(() => view.init()), models = once(() => rig.load(applyConditions(c)));
+const boot = once(async () => { await scenery(); await models(); rig.colour('#a3130f'); shards.paint.set('#a3130f'); view.root.add(rig.group, path.mesh, oldPath.mesh, scars.mesh, shards.mesh); view.scene.add(fx.mesh, rain.mesh); lighten(view); ready = true; view.r.setAnimationLoop(frame); });
 let dash: Dash | null = null; /** The view to go back to after the replay from the result card */ let before: CamMode | null = null;
 const icons = () => { playB.replaceChildren(icon(playing ? 'pause' : 'play')); playB.setAttribute('aria-label', playing ? 'Pause' : 'Play'); playB.disabled = live; time.disabled = live; }, setCam = (v: CamMode) => { before = null; cam.set(v); lines(v !== 'chase' && v !== 'rider'); if (cams) { cams.mode = v; cams.yaw = 0; cams.cut(); } }, panels = () => { ride.classList.toggle('bare'); fit(); };
-const fit = () => { const b = stage.getBoundingClientRect(); if (b.width > 10) view.size(Math.round(b.width), Math.round(b.height), dpr); }; let dpr = Math.min(devicePixelRatio, 1.5); new ResizeObserver(() => booted && place && fit()).observe(stage);
+const fit = () => { const b = stage.getBoundingClientRect(); if (b.width > 10) view.size(Math.round(b.width), Math.round(b.height), dpr); }; let dpr = Math.min(devicePixelRatio, 1.5); new ResizeObserver(() => ready && place && fit()).observe(stage);
+
+/** The graphics are gone for this page. On the map that does not matter until a bend is picked. */
+let dark = false; /** Address of the bend being built, unless it came from the address */ let next: string | null = null;
+const lost = view.r.onDeviceLost.bind(view.r); view.r.onDeviceLost = (info) => { lost(info); if (dark) return; dark = true; if (busy) { if (next) history.replaceState(null, '', `#${next}`); revive(); } else if (!ride.hidden) { address(); revive(); } };
 
 async function open(la: number, lo: number, hint?: Hint, linked?: Linked) {
-  if (busy) return; busy = true;
+  if (busy) return;
+  if (dark) { if (!linked) history.replaceState(null, '', `#${writeBend({ lat: la, lon: lo, hint })}`); location.reload(); return; }
+  busy = true; next = linked ? null : writeBend({ lat: la, lon: lo, hint });
   const say = building.start(la, lo, hint);
   try {
     const [p] = await Promise.all([loadPlace(la, lo, say, hint), boot()]); place = p; flip = false; c.surface = p.surface; c.traffic = p.traffic; c.patches = []; tele.forget(); ride.hidden = false; picker.close(); fit(); build(); await view.build(p, worldC(), say); cams = new Cameras(view.cam, (x, y) => view.ground.height(x, y)); cams.inside = walls(p); cams.mode = cam.el.querySelector<HTMLElement>('[aria-checked=true]')!.dataset.v as CamMode;
@@ -217,7 +226,7 @@ function frame(now: number) {
 const doneAt = () => { if (sim!.down) return sim!.settledAt < 0 ? Infinity : sim!.settledAt; if (sim!.finished) fin ||= sim!.time; else fin = 0; return fin + Math.min(1.8, sim!.tail); }; let fin = 0;
 if (!canDraw()) noGraphics();
 view.r.init().catch(noGraphics);
-boot().then(() => lighten(view), () => {});
-boot().then(() => view.r.setAnimationLoop(frame)).catch((e) => { picker.say('This browser cannot start 3D graphics (it needs WebGPU or WebGL 2).', true); console.error(e); });
+// what did not load gets another chance with the first bend, so that is not worth a word yet
+boot().catch((e) => { console.error(e); if (!OURS.has((e as Error)?.message)) picker.say('This browser cannot start 3D graphics (it needs WebGPU or WebGL 2).', true); });
 const linked = readLink(location.hash); if (linked) open(linked.lat, linked.lon, linked.hint, linked); else picker.open();
 if (import.meta.env.DEV) Object.assign(window as any, { app: { view, picker, rig, c, tele, panel, setCam, begin, changed, seek, open, layout, get sim() { return sim; }, get T() { return T; }, get dpr() { return dpr; }, pause: () => { playing = false; icons(); }, play: () => { playing = true; icons(); }, build, coach, keep: () => (tele as any).keep.click(), mode: (m: Mode) => { who.set(m); mode = m; begin(); }, frame: () => { show(1 / 60); view.render(); }, /** Saves the ride on screen for tools/blender/film.py, for example app.film({ name: 'furka', from: 2, to: 8 }) */ film: async (o?: import('./render/film').FilmOptions) => { const was = playing; view.r.setAnimationLoop(null); cams?.cut(); try { return await (await import('./render/film')).film({ view, rig: rig.group, conditions: c, end: end(), at: (t, dt) => { playing = true; T = t; show(dt); } }, o); } finally { playing = was; view.r.setAnimationLoop(frame); } } } });

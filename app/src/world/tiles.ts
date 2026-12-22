@@ -1,5 +1,6 @@
 import { VectorTile, type VectorTileFeature } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
+import { ask } from '../net';
 import type { Frame, Osm, OsmArea, OsmWay } from './geo';
 
 /**
@@ -8,7 +9,7 @@ import type { Frame, Osm, OsmArea, OsmWay } from './geo';
  */
 const Z = 14, E = 4096;
 export type TileGet = (x: number, y: number) => Promise<Uint8Array | null>;
-const web: TileGet = async (x, y) => { for (let a = 0; a < 3; a++) try { if (a) await new Promise((f) => setTimeout(f, a * 700)); const r = await fetch(`/geo/tile/vec/${Z}/${x}/${y}`); if (r.status === 404 || r.status === 204) return null; if (r.ok) return new Uint8Array(await r.arrayBuffer()); } catch { /* once more */ } throw new Error('The map did not load here. Try again in a moment.'); };
+const web: TileGet = (x, y) => ask(`/geo/tile/vec/${Z}/${x}/${y}`, async (b) => new Uint8Array(await b.arrayBuffer()), { tries: 5 }).catch(() => { throw new Error('The map did not load here. Try again in a moment.'); });
 const CLASS: Record<string, string> = { minor: 'residential', busway: 'service', motorway: 'motorway', trunk: 'trunk', primary: 'primary', secondary: 'secondary', tertiary: 'tertiary', service: 'service', track: 'track', raceway: 'raceway' };
 
 type P = [number, number];

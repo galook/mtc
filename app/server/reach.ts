@@ -18,7 +18,15 @@ const DAILY: Record<string, number> = { 'api.openstreetmap.org': 0, 'overpass-ap
 let used: Map<string, number> | null = null, day = '';
 /** Follows those limits from here on. */
 export const publicRules = () => { used = new Map(); };
-function count(host: string) { const most = DAILY[host]; if (!used || most === undefined) return; const d = new Date().toISOString().slice(0, 10); if (d !== day) { day = d; used.clear(); } const n = used.get(host) ?? 0; if (n >= most) throw new Error(most ? `${host} had enough requests from here today.` : `${host} is not for public addresses.`); used.set(host, n + 1); }
+/** Whether a service may be asked at all from here. */
+export const allowed = (url: string) => !used || DAILY[new URL(url).host] !== 0;
+/** Refused by our own rules, so there is no point in trying again. */
+export class Limit extends Error {}
+function count(host: string) { const most = DAILY[host]; if (!used || most === undefined) return; const d = new Date().toISOString().slice(0, 10); if (d !== day) { day = d; used.clear(); } const n = used.get(host) ?? 0; if (n >= most) throw new Limit(most ? `${host} had enough requests from here today.` : `${host} is not for public addresses.`); used.set(host, n + 1); }
+
+const said = new Map<string, { at: number; more: number }>();
+/** Tells the log that a service is in trouble: once, and then every five minutes with how often it happened meanwhile. */
+export function trouble(who: string, why: string, now = Date.now()) { const s = said.get(who); if (s && now - s.at < 300e3) { s.more++; return; } said.set(who, { at: now, more: 0 }); console.error(`${who}: ${why.slice(0, 300)}${s?.more ? ` (and ${s.more} more since the last time)` : ''}`); }
 
 export function listed(url: string | URL): URL { const u = new URL(url); if (u.protocol !== 'https:' || !HOSTS.has(u.hostname) || u.port || u.username) throw new Error('address not on the list'); return u; }
 

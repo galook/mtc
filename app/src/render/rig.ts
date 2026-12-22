@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { part } from './assets';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { atan, float, max, mix, positionGeometry, select, sin, smoothstep, abs as tabs, vec3, mx_noise_float, uniform } from 'three/tsl';
 import { Bike, L } from '../physics/bike';
@@ -27,7 +28,7 @@ export class Rig {
   private loose = new Map<string, { host: string; group: THREE.Group }>(); group = new THREE.Group(); k!: Bike; head = new THREE.Matrix4(); joints = new Float64Array(NJ * 3); private parts = new Map<string, THREE.Group>(); private bones = new Map<string, THREE.Bone>(); private rest = new Map<string, THREE.Matrix4>(); private restInv = new Map<string, THREE.Matrix4>(); private helmet: THREE.Object3D[] = []; private paint!: THREE.MeshPhysicalMaterial; private tail!: THREE.MeshStandardMaterial; private lamp!: THREE.MeshStandardMaterial; beam = new THREE.SpotLight(0xfff2dd, 0, 90, 0.5, 0.6, 1.6); private beamAt = new THREE.Object3D(); mats: THREE.Material[] = []; /** Headlight strength; only worth anything once it gets dark */ beamPower = 0; /** Lamp brightness against the camera's exposure */ glow = 1;
   wet = uniform(0);
   async load(p: BikeParams, base = import.meta.env.BASE_URL) {
-    this.setup(p); const ld = new GLTFLoader(), [bike, rider] = await Promise.all([ld.loadAsync(base + 'bike.glb'), ld.loadAsync(base + 'rider.glb')]);
+    this.setup(p); const ld = new GLTFLoader(), get = (f: string) => part(base + f, async (b) => ld.parseAsync(await b.arrayBuffer(), base)), [bike, rider] = await Promise.all([get('bike.glb'), get('rider.glb')]);
     const seen = new Set<THREE.Material>();
     for (const o of [...bike.scene.children]) { const n = o.name.split('_')[0]; let g = this.parts.get(n); if (!g) { g = new THREE.Group(); g.matrixAutoUpdate = false; g.name = n; this.parts.set(n, g); this.group.add(g); } g.add(o); o.traverse((m: any) => { if (m.isMesh) seen.add(m.material); }); }
     for (const m of seen as Set<any>) {

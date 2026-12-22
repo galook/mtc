@@ -1,10 +1,12 @@
 import { fromArrayBuffer, type GeoTIFFImage } from 'geotiff';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
+import { Worker } from 'node:worker_threads';
 import type { Plugin } from 'vite';
-import { reach, tiff as fromUrl } from './reach.ts';
+import { keep } from './cache.ts';
+import { reach, trouble, tiff as fromUrl } from './reach.ts';
 
 /**
  * Height of whatever stands on the ground, from national laser and photo surveys where they are
@@ -13,7 +15,7 @@ import { reach, tiff as fromUrl } from './reach.ts';
  * square of bytes follows that says how green each spot is: leaves reflect infrared, roofs and shadows do not.
  */
 const R = 6378137, UNIT = 0.05, TALL = 330;
-interface Want { lat: number; lon: number; half: number; n: number }
+export interface Want { lat: number; lon: number; half: number; n: number }
 type Grid = Float32Array;
 const merc = (lat: number, lon: number): [number, number] => [(lon * Math.PI * R) / 180, R * Math.asinh(Math.tan((lat * Math.PI) / 180))];
 const square = (w: Want) => { const [x, y] = merc(w.lat, w.lon), h = w.half / Math.cos((w.lat * Math.PI) / 180); return { x0: x - h, y0: y - h, x1: x + h, y1: y + h, step: (2 * h) / w.n }; };
@@ -123,22 +125,31 @@ const SOURCES: { id: string; credit: string; box: [number, number, number, numbe
   { id: 'es', credit: 'Tree and building heights: PNOA-LiDAR, IGN España, CC BY 4.0', box: [27.5, -18.3, 43.9, 4.4], read: spain, wide: true },
   { id: 'world', credit: 'Tree heights: Meta and WRI, CC BY 4.0', box: [-60, -180, 80, 180], read: world },
 ];
-export async function canopy(w: Want): Promise<{ id: string; credit: string; data: Uint8Array; green: Uint8Array | null }> {
+export interface Heights { id: string; credit: string; data: Uint8Array; green: Uint8Array | null }
+export async function canopy(w: Want): Promise<Heights> {
   const far = w.half > 600; let why: unknown = null; for (const s of SOURCES) { if ((far && !s.wide) || w.lat < s.box[0] || w.lat > s.box[2] || w.lon < s.box[1] || w.lon > s.box[3]) continue; try { const green = far ? null : s.green?.(w).catch(() => null), g = await patient(() => s.read(w)); if (!usable(g)) continue; const v = await green; return { id: s.id, credit: s.credit, green: v ? Uint8Array.from(v, (q) => Math.max(0, Math.min(255, Math.round((q + 1) * 127.5)))) : null, data: new Uint8Array(Uint16Array.from(g, (v) => (v > 0 && v < TALL ? Math.round(v / UNIT) : 0)).buffer) }; } catch (e) { why = e; } }
   throw why ?? new Error('No tree heights for this spot.');
 }
 
+/** The same in a thread of its own. It is seconds of arithmetic and hundreds of megabytes, during which the server would answer nobody else, and afterwards the memory is free again. Cut off when a service keeps it hanging, because only a few of these run at a time. */
+export const aside = (w: Want, ms = 120e3): Promise<Heights> => new Promise((ok, no) => {
+  const t = new Worker(new URL('./canopy-worker.ts', import.meta.url), { workerData: w }), late = setTimeout(() => { no(new Error('The tree heights took too long.')); void t.terminate(); }, ms);
+  t.once('message', (m: Heights | { error: string }) => { if ('error' in m) no(new Error(m.error)); else ok(m); }); t.once('error', no); t.once('exit', () => { clearTimeout(late); no(new Error('The tree heights stopped halfway.')); });
+});
+
 export function trees(cacheDir?: string): Plugin { const handle = canopyHandler(cacheDir); return { name: 'canopy', configureServer(s) { s.middlewares.use(handle); }, configurePreviewServer(s) { s.middlewares.use(handle); } }; }
-export function canopyHandler(cacheDir = join(process.cwd(), '.cache')) {
+/** Whether a kept reply is as long as it says it is. */
+const whole = (b: Buffer) => { try { const cut = b.indexOf(10), m = JSON.parse(b.subarray(0, cut).toString()); return b.length - cut - 1 === m.n * m.n * (m.green ? 3 : 2); } catch { return false; } };
+export function canopyHandler(cacheDir = join(process.cwd(), '.cache'), work: (w: Want) => Promise<Heights> = aside) {
   const busy = new Map<string, Promise<Buffer>>();
   const handle = async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const u = new URL(req.url ?? '/', 'http://x'); if (u.pathname !== '/canopy') return next();
     const v = ['lat', 'lon', 'half', 'n'].map((k) => Number(u.searchParams.get(k))); if (v.some((q) => !Number.isFinite(q)) || Math.abs(v[0]) > 80 || Math.abs(v[1]) > 180 || !(v[2] > 0 && v[2] <= 1600) || !(v[3] >= 16 && v[3] <= 2048)) { res.statusCode = 400; return res.end('bad request'); }
     const w: Want = { lat: v[0], lon: v[1], half: v[2], n: Math.round(v[3]) }, /* raise this together with FORMAT in src/world/canopy.ts */ key = createHash('sha1').update(`canopy4:${w.lat.toFixed(5)},${w.lon.toFixed(5)},${w.half},${w.n}`).digest('hex'), dir = join(cacheDir, 'canopy'), f = join(dir, key);
     try {
-      let p = busy.get(key); if (!p) { p = (async () => { try { return await readFile(f); } catch { /* not kept yet */ } const c = await canopy(w), out = Buffer.concat([Buffer.from(JSON.stringify({ source: c.id, credit: c.credit, unit: UNIT, n: w.n, half: w.half, green: !!c.green }) + '\n'), c.data, ...(c.green ? [c.green] : [])]); await mkdir(dir, { recursive: true }); await writeFile(`${f}.${process.pid}`, out); await rename(`${f}.${process.pid}`, f); return out; })().finally(() => busy.delete(key)); busy.set(key, p); }
+      let p = busy.get(key); if (!p) { p = (async () => { try { const b = await readFile(f); if (whole(b)) return b; } catch { /* not kept yet */ } const c = await work(w), out = Buffer.concat([Buffer.from(JSON.stringify({ source: c.id, credit: c.credit, unit: UNIT, n: w.n, half: w.half, green: !!c.green }) + '\n'), c.data, ...(c.green ? [c.green] : [])]); await keep(f, out); return out; })().finally(() => busy.delete(key)); busy.set(key, p); }
       const out = await p; res.setHeader('Content-Type', 'application/octet-stream'); res.setHeader('Cache-Control', 'public, max-age=604800'); res.end(out);
-    } catch (e) { res.statusCode = 502; res.end(String((e as Error).message ?? e)); }
+    } catch (e) { const why = String((e as Error).message ?? e); if (!/no height data|No tree heights/i.test(why)) trouble('Tree heights', why); res.statusCode = 502; res.end(why); }
   };
   return handle;
 }

@@ -11,9 +11,11 @@ import { ROADS } from './roads';
 
 /** A worker in the same thread. Messages are copied and arrive later, as they do between real threads. */
 class NearWorker {
-  onmessage: ((e: MessageEvent) => void) | null = null; onerror = null; asked = 0;
-  private desk = new Desk((m) => { const d = structuredClone(m); setTimeout(() => this.onmessage?.({ data: d } as MessageEvent)); }, () => new Promise((r) => setTimeout(r)));
-  postMessage(m: ToWorker) { if ('ask' in m) this.asked++; const d = structuredClone(m); setTimeout(() => this.desk.take(d)); }
+  onmessage: ((e: MessageEvent) => void) | null = null; onerror: ((e: ErrorEvent) => void) | null = null; asked = 0; deaf = false;
+  /** What a browser does when the file is gone or the program in it falls over. */ break() { this.deaf = true; this.onerror?.({ message: '' } as ErrorEvent); }
+  terminate() { this.deaf = true; }
+  private desk = new Desk((m) => { const d = structuredClone(m); setTimeout(() => { if (!this.deaf) this.onmessage?.({ data: d } as MessageEvent); }); }, () => new Promise((r) => setTimeout(r)));
+  postMessage(m: ToWorker) { if ('ask' in m) this.asked++; if (this.deaf) return; const d = structuredClone(m); setTimeout(() => this.desk.take(d)); }
 }
 /** A place as the page has it: ground from a survey grid, and stones beside the road. */
 function page(i: number, back = false) {
@@ -39,6 +41,15 @@ describe('rides worked out in a worker', () => {
     const { s, g } = page(at('Furka Pass 1')), { w, rides } = make(); rides.on(s, g); const got: string[] = [], ask = (T: number) => rides.ride('ride', { c: { ...defaults(), tyreT: T }, extent: 'bend' }).then((r) => { got.push(`${T}: ${r ? 'ridden' : 'dropped'}`); return r; });
     const a = ask(20), b = ask(30), ghost = rides.ride('ghost', { c: defaults(), extent: 'bend' }), c = ask(40); expect(await a).toBeNull(); expect(await b).toBeNull(); const r = await c, h = await ghost; expect(got).toEqual(['20: dropped', '30: dropped', '40: ridden']); expect(w.asked).toBe(4); expect(h?.outcome).toBe('made it');
     s.c = { ...defaults(), tyreT: 40 }; expect(r!.samples).toEqual(rideThrough(s, { c: s.c, extent: 'bend' }).samples);
+  });
+  it('go on in a new worker when the old one breaks, on the same road', async () => {
+    const { s, g } = page(at('Furka Pass 1')), all: NearWorker[] = [], rides = new Rides(() => { const w = new NearWorker(); all.push(w); return w as unknown as Worker; }), ask = { c: defaults(), extent: 'bend' as const }; rides.on(s, g);
+    const lost = rides.ride('ride', ask); all[0].break(); await expect(lost).rejects.toThrow(); rides.on(s, g); expect((await rides.ride('ride', ask))!.samples).toEqual(rideThrough(s, ask).samples); expect(all).toHaveLength(2);
+  });
+  it('fail at once when no worker ever loads, instead of leaving the page waiting', async () => {
+    const { s, g } = page(at('Furka Pass 1')), all: NearWorker[] = [], rides = new Rides(() => { const w = new NearWorker(); w.deaf = true; all.push(w); return w as unknown as Worker; }), ask = { c: defaults(), extent: 'bend' as const };
+    all[0].break(); /* before anybody asked */ rides.on(s, g); all[1].break(); for (let i = 0; i < 3; i++) await expect(rides.ride('ride', ask)).rejects.toThrow(); expect(all).toHaveLength(2);
+    const none = new Rides(() => { throw new Error('not allowed'); }); none.on(s, g); await expect(none.ride('ride', ask)).rejects.toThrow();
   });
   it('are dropped when the road is turned round, and the next one goes the other way', async () => {
     const one = page(at('Furka Pass 1')), two = page(at('Furka Pass 1'), true), { rides } = make(); rides.on(one.s, one.g); const a = rides.ride('ride', { c: defaults(), extent: 'bend' }); two.s.solids = one.s.solids; rides.on(two.s, one.g); const b = rides.ride('ride', { c: defaults(), extent: 'bend' });

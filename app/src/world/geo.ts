@@ -1,3 +1,4 @@
+import { ask, type Patience } from '../net';
 import { detail } from '../quality';
 
 /** Map projection, tiles, elevation and OpenStreetMap parsing. Local frame: metres, x east, y north. */
@@ -16,25 +17,28 @@ const merc = (lat: number, lon: number): [number, number] => [(lon * Math.PI * R
 
 async function pool<T>(jobs: (() => Promise<T>)[], n = 24): Promise<T[]> { const out: T[] = []; let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < jobs.length) { const k = i++; out[k] = await jobs[k](); } })); return out; }
 
-async function bitmap(src: string, z: number, x: number, y: number): Promise<ImageBitmap | null> {
-  for (let a = 0; a < 3; a++) { if (a) await new Promise((f) => setTimeout(f, a * 600)); try { const r = await fetch(`/geo/tile/${src}/${z}/${x}/${y}`); if (r.status === 404) return null; if (!r.ok) continue; const b = await r.blob(); if (!b.type.startsWith('image')) return null; return await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); } catch { /* retry once */ } }
-  return null;
-}
+/** A map tile. Null where the service has none; throws when it could not be loaded, which is something else. */
+const bitmap = (src: string, z: number, x: number, y: number, o?: Partial<Patience>) => ask(`/geo/tile/${src}/${z}/${x}/${y}`, (b) => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }), o);
+/** Photos make the picture nicer, but a ride does without the odd one. */
+const PHOTO = { within: 12000 };
 
 /** Elevation from the finest tile available at each point. */
 export class Dem {
   levels: { z: number; tiles: Map<string, Float32Array> }[] = []; readonly S = 512; bestRes = 99; /** Altitude of the local origin; heights are relative to it. */ base = 0;
   constructor(public f: Frame) {}
-  async load(z: number, half: number): Promise<number> {
-    const { f, S } = this, a = f.px(-half, half, z, S), b = f.px(half, -half, z, S), tiles = new Map<string, Float32Array>(), jobs: (() => Promise<void>)[] = [];
+  /** Loads one level. `share` is how much of it exists, `lost` how many tiles there should be but did not arrive. */
+  async load(z: number, half: number): Promise<{ share: number; lost: number }> {
+    const { f, S } = this, a = f.px(-half, half, z, S), b = f.px(half, -half, z, S), tiles = new Map<string, Float32Array>(), jobs: (() => Promise<void>)[] = []; let lost = 0;
     for (let x = Math.floor(a[0] / S); x <= Math.floor(b[0] / S); x++) for (let y = Math.floor(a[1] / S); y <= Math.floor(b[1] / S); y++) jobs.push(async () => {
-      const bm = await bitmap('dem', z, x, y); if (!bm) return; const c = new OffscreenCanvas(S, S), g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(bm, 0, 0, S, S); const d = g.getImageData(0, 0, S, S).data, h = new Float32Array(S * S);
+      const bm = await bitmap('dem', z, x, y).catch(() => { lost++; return null; }); if (!bm) return; const c = new OffscreenCanvas(S, S), g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(bm, 0, 0, S, S); const d = g.getImageData(0, 0, S, S).data, h = new Float32Array(S * S);
       for (let i = 0; i < h.length; i++) h[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768; tiles.set(`${x}/${y}`, h); bm.close();
     });
     await pool(jobs); if (tiles.size) { this.levels.push({ z, tiles }); this.levels.sort((p, q) => q.z - p.z); this.bestRes = Math.min(this.bestRes, f.metresPerPx(z, S)); }
-    return tiles.size / jobs.length;
+    return { share: tiles.size / jobs.length, lost };
   }
   private at(l: { tiles: Map<string, Float32Array> }, px: number, py: number): number { const S = this.S, x = Math.floor(px / S), y = Math.floor(py / S), t = l.tiles.get(`${x}/${y}`); return t ? t[(py - y * S) * S + (px - x * S)] : NaN; }
+  /** Zoom level of the finest tile at a point, 0 where there is none. */
+  finest(x: number, y: number): number { for (const l of this.levels) { const [a, b] = this.f.px(x, y, l.z, this.S); if (l.tiles.has(`${Math.floor(a / this.S)}/${Math.floor(b / this.S)}`)) return l.z; } return 0; }
   height = (x: number, y: number): number => {
     for (const l of this.levels) {
       const [gx, gy] = this.f.px(x, y, l.z, this.S), px = Math.floor(gx - 0.5), py = Math.floor(gy - 0.5), u = gx - 0.5 - px, v = gy - 0.5 - py;
@@ -57,7 +61,7 @@ export const IMAGERY: { id: string; name: string; credit: string; box: [number, 
 ];
 export async function pickImagery(f: Frame) {
   for (const s of IMAGERY) {
-    if (f.lat < s.box[0] || f.lat > s.box[2] || f.lon < s.box[1] || f.lon > s.box[3]) continue; const z = Math.min(s.max, 17), [px, py] = f.px(0, 0, z, 256), bm = await bitmap(s.id, z, Math.floor(px / 256), Math.floor(py / 256)); if (!bm) continue;
+    if (f.lat < s.box[0] || f.lat > s.box[2] || f.lon < s.box[1] || f.lon > s.box[3]) continue; const z = Math.min(s.max, 17), [px, py] = f.px(0, 0, z, 256), bm = await bitmap(s.id, z, Math.floor(px / 256), Math.floor(py / 256), PHOTO).catch(() => null); if (!bm) continue;
     // outside their country these services send blank tiles
     const c = new OffscreenCanvas(16, 16), g = c.getContext('2d')!; g.drawImage(bm, 0, 0, 16, 16); const d = g.getImageData(0, 0, 16, 16).data; let m = 0, q = 0; for (let i = 0; i < 256; i++) { const l = d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]; m += l; q += l * l; } m /= 256; const sd = Math.sqrt(Math.max(0, q / 256 - m * m)); if (sd > 4 && d[3] > 0) return s;
   }
@@ -69,10 +73,10 @@ export async function ortho(f: Frame, src: string, max: number, half: number, ta
   if (half > 1000) limit = Math.min(limit, detail.photo); // far photos are only looked at; the near one also gives the road its width, so it keeps its detail
   let z = max; while (z > 3 && ((2 * half) / f.metresPerPx(z, 256) > limit || f.metresPerPx(z, 256) < target * 0.7)) z--;
   const a = f.px(-half, half, z, 256), b = f.px(half, -half, z, 256), w = Math.round(b[0] - a[0]), size = Math.min(limit, w), k = size / (b[0] - a[0]), canvas = new OffscreenCanvas(size, size), g = canvas.getContext('2d', { willReadFrequently: true })!; g.fillStyle = '#6b6f58'; g.fillRect(0, 0, size, size); g.imageSmoothingQuality = 'high';
-  const jobs: (() => Promise<void>)[] = [];
-  for (let x = Math.floor(a[0] / 256); x <= Math.floor(b[0] / 256); x++) for (let y = Math.floor(a[1] / 256); y <= Math.floor(b[1] / 256); y++) jobs.push(async () => { const bm = await bitmap(src, z, x, y); if (bm) { g.drawImage(bm, (x * 256 - a[0]) * k, (y * 256 - a[1]) * k, 256 * k + 0.6, 256 * k + 0.6); bm.close(); } });
+  const jobs: (() => Promise<void>)[] = []; let late = false;
+  for (let x = Math.floor(a[0] / 256); x <= Math.floor(b[0] / 256); x++) for (let y = Math.floor(a[1] / 256); y <= Math.floor(b[1] / 256); y++) jobs.push(async () => { if (late) return; const bm = await bitmap(src, z, x, y, PHOTO).catch(() => null); if (bm) { g.drawImage(bm, (x * 256 - a[0]) * k, (y * 256 - a[1]) * k, 256 * k + 0.6, 256 * k + 0.6); bm.close(); } });
   // a slow photo service must not hold up the ride: after a while go on with what has arrived
-  await Promise.race([pool(jobs), new Promise((f) => setTimeout(f, 25000))]); return { canvas, half, res: (2 * half) / size };
+  await Promise.race([pool(jobs), new Promise((f) => setTimeout(f, 25000))]); late = true; return { canvas, half, res: (2 * half) / size };
 }
 
 export interface OsmWay { id: number; tags: Record<string, string>; pts: [number, number][]; nodes: number[] }

@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import plants from './foliage.json';
+import { ask } from '../net';
 import { detail } from '../quality';
 import info from './scans.json';
 
@@ -10,7 +11,9 @@ export interface Scan { color: THREE.Texture; normal: THREE.Texture; size: numbe
 export interface ScanStack { color: THREE.Texture; normal: THREE.Texture; layer: Record<string, { at: number; size: number; mean: [number, number, number] }> }
 
 const url = (f: string) => `${import.meta.env.BASE_URL}scans/${detail.scans}${f}`;
-async function picture(f: string): Promise<ImageBitmap> { const r = await fetch(url(f)); if (!r.ok) throw new Error(`Missing texture ${f}`); return createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none', imageOrientation: 'flipY' }); }
+/** Files of the app itself. Without one of them there is no picture. */
+export async function part<T>(url: string, read: (b: Blob) => Promise<T>): Promise<T> { const got = await ask(url, read).catch((e) => { console.error(e); return null; }); if (got === null) throw new Error('The ride did not load completely. Check your connection and try again.'); return got; }
+const picture = (f: string): Promise<ImageBitmap> => part(url(f), (b) => createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none', imageOrientation: 'flipY' }));
 function dress<T extends THREE.Texture>(t: T, srgb: boolean): T { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 16; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.needsUpdate = true; return t; }
 const about = (n: ScanName) => ({ size: info[n].size, mean: info[n].mean as [number, number, number] });
 

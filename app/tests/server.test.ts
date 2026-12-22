@@ -1,11 +1,13 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, mkdir, readdir, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { request, type IncomingMessage, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { sweep } from '../server/cache';
+import { aside, canopyHandler, type Heights } from '../server/canopy';
+import { geoHandler } from '../server/geo';
 import { Budget, visitor, type Allowance, type Handler, type Kind } from '../server/limits';
 import { listed, publicRules, reach } from '../server/reach';
 import { site } from '../server/site';
@@ -52,6 +54,36 @@ describe('limits', () => {
   it('knows a visitor by address or IPv6 network', () => { const who = (ip: string, h = {}) => visitor({ headers: h, socket: { remoteAddress: ip } } as unknown as IncomingMessage, 'CF-Connecting-IP'); expect(who('::ffff:10.0.0.7')).toBe('10.0.0.7'); expect(who('2001:db8:1:2:3:4:5:6')).toBe(who('2001:0db8:1:2::9')); expect(who('2001:db8:1:3::9')).not.toBe(who('2001:db8:1:2::9')); expect(who('::1', { 'cf-connecting-ip': '5.6.7.8' })).toBe('5.6.7.8'); });
 });
 
+describe('map services in trouble', () => {
+  const webp = Buffer.from('RIFF0000WEBPVP8L0000'), tile = () => new Response(webp, { headers: { 'content-type': 'image/webp' } }), week = 'public, max-age=604800', html = () => new Response('<html>Too busy</html>', { headers: { 'content-type': 'text/html' } });
+  /** The real handler on an empty folder, with the services answering as told; the last answer is repeated. */
+  async function real(...answers: ((u: string) => Response)[]) { let n = 0; vi.stubGlobal('fetch', async (u: URL) => answers[Math.min(++n, answers.length) - 1](String(u))); vi.spyOn(console, 'error').mockImplementation(() => {}); const dir = await folder(), get = await start(geoHandler(dir)); return { get, dir, asked: () => n }; }
+  const drop = (): Response => { throw new TypeError('fetch failed'); };
+  it('asks again after a hiccup, so the visitor never notices', async () => { for (const first of [() => new Response('', { status: 503 }), drop, html]) { const { get, asked } = await real(first, tile), r = await get(TILE); expect(r.code).toBe(200); expect(r.h['cache-control']).toBe(week); expect(asked()).toBe(2); } });
+  it('never lets a browser keep a failure', async () => { const { get, asked } = await real(() => new Response('', { status: 503 })), r = await get(TILE); expect(r.code).toBe(502); expect(r.h['cache-control']).toBe('no-store'); expect(asked()).toBe(3); });
+  it('never keeps an error page as a map tile, and heals a folder that has one', async () => {
+    const { get, dir, asked } = await real(html, html, html, tile); expect((await get(TILE)).code).toBe(502); expect((await get(TILE)).code).toBe(200); expect((await get(TILE)).code).toBe(200); expect(asked()).toBe(4);
+    const f = (await readdir(dir, { recursive: true })).find((q) => /[0-9a-f]{40}$/.test(q))!; await writeFile(join(dir, f), '{"type":"text/html","status":200}\n<html>Too busy</html>'); const r = await get(TILE); expect(r.text).toContain('WEBP'); expect(asked()).toBe(5);
+  });
+  it('keeps the answer that there is nothing', async () => { const { get, asked } = await real(() => new Response('none', { status: 404 })); for (let i = 0; i < 2; i++) { const r = await get(TILE); expect(r.code).toBe(404); expect(r.h['cache-control']).toBe(week); } expect(asked()).toBe(1); });
+  it.skipIf(process.getuid?.() === 0)('goes on when the disk cannot be written', async () => { const { get, dir } = await real(tile); await chmod(dir, 0o500); try { expect((await get(TILE)).code).toBe(200); } finally { await chmod(dir, 0o700); } });
+  it('gets over a hiccup in the search and in the address of the map tiles', async () => {
+    const a = await real(html, () => new Response('{"features":[]}')); expect((await a.get('/geo/search?q=abc')).text).toBe('{"features":[]}');
+    const b = await real(() => new Response('', { status: 500 }), () => new Response('{"tiles":["https://tiles.openfreemap.org/a/{z}/{x}/{y}.pbf"]}'), () => new Response(Buffer.from([0x1a, 1, 0]))); expect((await b.get('/geo/tile/vec/14/1/1')).code).toBe(200);
+  });
+  it('does not keep tree heights that were cut short, and works them out once for everyone', async () => {
+    let n = 0; const dir = await folder(), h: Heights = { id: 'x', credit: 'y', data: new Uint8Array(16 * 16 * 2), green: null }, get = await start(canopyHandler(dir, async () => { n++; await wait(20); return h; })), Q = '/canopy?lat=46&lon=8&half=100&n=16'; expect((await Promise.all([get(Q), get(Q)])).map((r) => r.code)).toEqual([200, 200]); await get(Q); expect(n).toBe(1);
+    const [f] = await readdir(join(dir, 'canopy')); await writeFile(join(dir, 'canopy', f), '{"n":16}\nshort'); expect((await get(Q)).text.length).toBeGreaterThan(512); expect(n).toBe(2);
+  });
+});
+
+describe('tree heights in a thread of their own', () => {
+  // so far north that no source covers it, so nothing is asked of anybody
+  const nowhere = { lat: 85, lon: 0, half: 100, n: 16 };
+  it('hand back what went wrong', async () => { await expect(aside(nowhere)).rejects.toThrow('No tree heights for this spot.'); });
+  it('are cut off when they take too long', async () => { await expect(aside(nowhere, 1)).rejects.toThrow('too long'); });
+});
+
 describe('going out', () => {
   it('only reaches listed hosts', () => { expect(listed('https://tiles.mapterhorn.com/1/0/0.webp').hostname).toBe('tiles.mapterhorn.com'); for (const u of ['http://tiles.mapterhorn.com/', 'https://example.com/', 'https://tiles.mapterhorn.com.example.com/', 'https://tiles.mapterhorn.com:8443/', 'https://user@tiles.mapterhorn.com/', 'https://127.0.0.1/', 'file:///etc/passwd']) expect(() => listed(u), u).toThrow(); });
   it('does not follow a redirect off the list', async () => {
@@ -62,6 +94,8 @@ describe('going out', () => {
   it('keeps to what the free services allow on a public address', async () => {
     vi.stubGlobal('fetch', async () => new Response('x')); const osm = 'https://api.openstreetmap.org/', coffee = 'https://overpass.private.coffee/'; expect((await reach(osm, 5000)).ok).toBe(true); publicRules();
     await expect(reach(osm, 5000)).rejects.toThrow('not for public'); await Promise.all(Array.from({ length: 5000 }, () => reach(coffee, 5000))); await expect(reach(coffee, 5000)).rejects.toThrow('enough requests'); expect((await reach('https://www.ign.es/', 5000)).ok).toBe(true);
+    // with nobody left to ask, the page is told at once and draws the roads from the map tiles
+    vi.spyOn(console, 'error').mockImplementation(() => {}); const get = await start(geoHandler(await folder())), t = Date.now(); expect((await get('/geo/osm?bbox=46.5,8.4,46.51,8.41')).code).toBe(502); expect(Date.now() - t).toBeLessThan(1000);
   });
   it('stops reading an answer that is too long', async () => { let sent = 0; vi.stubGlobal('fetch', async () => new Response(new ReadableStream({ pull(c) { sent++; c.enqueue(new Uint8Array(1000)); } }))); await expect(reach('https://www.ign.es/', 1000, {}, 5000)).rejects.toThrow('too much'); expect(sent).toBeLessThan(12); });
 });
