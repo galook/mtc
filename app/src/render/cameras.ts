@@ -76,12 +76,12 @@ export class Cameras {
       // and under overhanging trees: smoothly, and slow to back off again, so that it does not pump in and out along a row of them
       let g = 1; if (this.sight && mode !== 'orbit' && !fall) { const to = [b.x, b.y, b.z + 0.3], sees = [1, 0.8, 0.62, 0.46, 0.32].find((q) => { put(q); return this.sight!.clear([P.x, P.y, P.z], to) > 0.6; }); g = sees ?? 1; } this.leaf += (g - this.leaf) * e(g < this.leaf ? 5 : 0.7); put(Math.min(this.near, this.leaf)); };
     const clear = (p: THREE.Vector3, h = 0.55) => { const g = this.height(p.x, p.y) + h; if (p.z < g) p.z = g; };
+    // once bike and rider lie apart, look at the one that is not behind the leaves
+    const either = () => { if (!fall?.rider) return; const see = (x: number, y: number, z: number) => this.sight?.clear([P.x, P.y, P.z], [x, y, z + 0.2]) ?? 1, only = see(b.x, b.y, b.z) > (this.aim > 0.5 ? 0.8 : 0.4) ? 0 : see(fall.rider.x, fall.rider.y, fall.rider.z) > 0.4 ? 1 : Math.round(this.aim); this.aim += (only - this.aim) * e(2.5); };
     if (mode === 'rider') fov = this.helmet(rig, f, lean, fall, e);
     else {
       if (mode === 'chase') { let d = 4.3 + speed * 0.035 + this.wide * (0.9 + cl(gap * 0.55, 0, 5) * (1 - this.aim)); if (!fall) { this.side3 = this.close = 1; this.aim = 0; } this.dodge = fall ? this.dodge + (this.swing(this.at, this.hdg + this.yaw, d, [[b.x, b.y, b.z + 0.2], ...(fall.rider ? [[fall.rider.x, fall.rider.y, fall.rider.z + 0.2] as P3] : [])]) - this.dodge) * e(2.6) : (this.side2 = 0); this.close += (this.side3 - this.close) * e(2.6); d *= this.close; const h = this.hdg + this.yaw + this.dodge; free((q) => { P.set(this.at.x - Math.cos(h) * d * q, this.at.y - Math.sin(h) * d * q, this.vz + 1.02 + this.wide * (0.75 + cl(gap * 0.12, 0, 1.2))); clear(P); }); const lead = 1.2 * (1 - this.wide); T.set(this.at.x + Math.cos(this.hdg) * lead, this.at.y + Math.sin(this.hdg) * lead, this.at.z + 0.36);
-        // once they lie apart, look at the one that is not behind the leaves
-        const see = (x: number, y: number, z: number) => this.sight?.clear([P.x, P.y, P.z], [x, y, z + 0.2]) ?? 1, only = !fall?.rider ? 0 : see(b.x, b.y, b.z) > (this.aim > 0.5 ? 0.8 : 0.4) ? 0 : see(fall.rider.x, fall.rider.y, fall.rider.z) > 0.4 ? 1 : Math.round(this.aim); this.aim += (only - this.aim) * e(2.5);
-        fov = 50 + cl(speed * 0.35, 0, 10); roll = this.roll * 0.12; }
+        either(); fov = 50 + cl(speed * 0.35, 0, 10); roll = this.roll * 0.12; }
       else if (mode === 'orbit') { const o = this.orbit, a = o.a + this.face; free((q) => { P.set(b.x + Math.cos(a) * Math.cos(o.e) * o.d * q, b.y + Math.sin(a) * Math.cos(o.e) * o.d * q, b.z + 0.1 + Math.sin(o.e) * o.d * q); clear(P, 0.25); }); T.set(b.x, b.y, b.z + 0.1); fov = 42; }
       else if (mode === 'drone') { const h = this.hdg + 0.35; free((q) => { P.set(this.at.x - Math.cos(h) * 13 * q, this.at.y - Math.sin(h) * 13 * q, this.vz + 9.5 + (1 - q) * 5); clear(P, 3); }); T.set(this.at.x + Math.cos(this.hdg) * 4, this.at.y + Math.sin(this.hdg) * 4, this.at.z); fov = 48; }
       else if (mode === 'replay') { const q = F!.track!.frame(this.shot!, this.T); if (q) { P.set(...q.eye); T.set(...q.at); fov = 2 * Math.atan(Math.tan(q.fov / 2 / DEG) * cl(1.15 / cam.aspect, 1, 1.7)) * DEG; roll = q.roll; } } // a narrow picture needs a wider lens
@@ -90,7 +90,7 @@ export class Cameras {
         P.set(...(at ?? ([this.at.x, this.at.y, this.at.z + 3] as P3))); T.copy(this.at); T.z += 0.18;
         // raise the tripod when the ground hides the bike
         let up = 0; for (; up < 9; up += 0.5) { let ok = true; for (let q = 1; q < 14 && ok; q++) { const g = q / 14; if (this.height(P.x + (T.x - P.x) * g, P.y + (T.y - P.y) * g) + 0.25 > P.z + up + (T.z - 0.1 - P.z - up) * g) ok = false; } if (ok) break; } this.lift += (up - this.lift) * e(2.5); P.z += this.lift;
-        const d = P.distanceTo(T), q = away && F?.track ? F.track.frame({ kind: 'fallen', from: 0, to: 0, at: away }, this.T) : null; if (q) { P.set(...q.eye); T.set(...q.at); fov = q.fov; } else fov = cl(2 * Math.atan((2.6 + this.wide * cl(gap * 0.45, 0, 4)) / Math.max(3, d)) * DEG, 6, 58); }
+        const d = P.distanceTo(T), q = away && F?.track ? F.track.frame({ kind: 'fallen', from: 0, to: 0, at: away }, this.T) : null; if (q) { P.set(...q.eye); T.set(...q.at); fov = q.fov; } else { either(); fov = cl(2 * Math.atan((2.6 + this.wide * cl(gap * 0.45, 0, 4) * (1 - this.aim)) / Math.max(3, d)) * DEG, 6, 58); } }
       toWorld(P.x, P.y, P.z, cam.position); cam.up.set(0, 1, 0); cam.lookAt(toWorld(T.x, T.y, T.z)); if (roll) cam.rotateZ(-roll);
     }
     if (fall && fall.shake > 0.004 && mode !== 'orbit') { const s = fall.shake * { chase: 0.02, rider: 0.03, roadside: 0.009, drone: 0.006, replay: 0.009 }[mode] * (fov / 52), t = fall.t; cam.rotateX(s * (Math.sin(t * 71) + 0.5 * Math.sin(t * 113 + 1))); cam.rotateY(s * 0.7 * Math.sin(t * 59 + 2)); cam.rotateZ(s * 0.8 * Math.sin(t * 47 + 4)); }
