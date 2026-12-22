@@ -32,7 +32,7 @@ export class Ghost {
   /** Loads the models the first time they are needed. */
   load(p: BikeParams): Promise<void> {
     if (this.rig) this.rig.setup(p); return (this.wait ??= (async () => {
-      const r = new Rig(); await r.load(p); r.group.remove(r.beam, r.beam.target); const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false }), rim = float(1).sub(abs(dot(normalView, positionViewDirection))) as any;
+      const r = new Rig(); await r.load(p); r.group.name = 'ghost bike'; /* the view finds your own bike by its name, and its mirrors must not follow this one */ r.group.remove(r.beam, r.beam.target); const m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false }), rim = float(1).sub(abs(dot(normalView, positionViewDirection))) as any;
       m.colorNode = uniform(new THREE.Color('#a8d8ff')).mul(this.light) as any; m.opacityNode = rim.pow(1.5).mul(0.62).add(0.07).mul(this.alpha) as any; m.mrtNode = overlay();
       r.group.traverse((o: any) => { if (o.isMesh) { o.material = m; o.castShadow = o.receiveShadow = false; o.renderOrder = 5; } }); this.group.add(r.group); this.rig = r;
     })().catch((e) => { this.wait = null; throw e; }));

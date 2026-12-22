@@ -199,7 +199,7 @@ function show(dt: number) {
   lastFx = at.clone();
   if (live && !hint.hidden && S.outcome !== 'riding') hint.hidden = true;
   touch.frame(live && !S.down);
-  speedo.textContent = String(Math.round(a.v * 3.6)); gear.textContent = `Gear ${a.gear}`; const ld = Math.round(Math.abs(a.lean) * 57.3); leanT.textContent = ld < 2 ? 'Upright' : ld > 80 ? 'Down' : `${ld}° ${a.lean > 0 ? 'right' : 'left'}`; [a.useF, a.useR].forEach((u, k) => { use[k].style.transform = `scaleX(${Math.min(1, u)})`; use[k].classList.toggle('over', u > 0.95); }); tele.play(a.s - S.corner.start * r.ds); if (!time.matches(':active')) time.value = String(T); time.style.setProperty('--f', `${(T / Math.max(0.1, end())) * 100}%`); clock.textContent = `${T.toFixed(1)} s`;
+  speedo.textContent = String(Math.round(a.v * 3.6)); gear.textContent = `Gear ${a.gear}`; const ld = Math.round(Math.abs(a.lean) * 57.3); leanT.textContent = ld < 2 ? 'Upright' : ld > 80 ? 'Down' : `${ld}° ${a.lean > 0 ? 'right' : 'left'}`; [a.useF, a.useR].forEach((u, k) => { use[k].style.transform = `scaleX(${Math.min(1, u)})`; use[k].classList.toggle('spent', u > 0.95); }); tele.play(a.s - S.corner.start * r.ds); if (!time.matches(':active')) time.value = String(T); time.style.setProperty('--f', `${(T / Math.max(0.1, end())) * 100}%`); clock.textContent = `${T.toFixed(1)} s`;
 }
 const windXZ = () => { const a = (c.windFrom * Math.PI) / 180, w = c.windSpeed / 3.6; return { x: -Math.sin(a) * w, z: Math.cos(a) * w }; };
 /** The ridden line is a study aid: shown from outside, hidden when you ride along. */
