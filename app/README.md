@@ -19,9 +19,10 @@ Riding yourself: the ride waits until you press a riding key. Then a card says w
 
 - `src/physics` the bike, tyres, rider and falls. No graphics, runs in tests.
 - `src/world` turns map data and terrain into a road.
+- `src/audio` the sound, made from the recorded ride at the playhead. No recordings are used: engine, wind, tyres, scraping, crashes and rain are all synthesised.
 - `src/ride` works out the computer's ride in a web worker, so the picture never waits for it.
 - `src/render` the 3D picture. `src/app` map, settings, charts and the layout around the picture.
 - `server/geo.ts` fetches and keeps road data for the page.
-- `tools/blender` builds the bike and rider models. `tools/roads.ts`, `tools/weather.ts`, `tools/keys.ts` and `tools/follow.ts` ride every built-in bend, the last one by doing only what the cues say. `tools/phone.ts` rides one on an emulated phone with real touch events. `tools/seen.ts` measures how much of each ride the cameras show.
+- `tools/blender` builds the bike and rider models. `tools/roads.ts`, `tools/weather.ts`, `tools/keys.ts` and `tools/follow.ts` ride every built-in bend, the last one by doing only what the cues say. `tools/phone.ts` rides one on an emulated phone with real touch events. `tools/seen.ts` measures how much of each ride the cameras show. `tools/sound.ts` writes the sound of typical rides as WAV files.
 
 It is a model, not a measurement. Do not use it to judge a safe speed on a real road.

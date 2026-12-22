@@ -11,6 +11,7 @@ import { Telemetry, toRun } from './app/telemetry';
 import { canDraw, lighten, noGraphics } from './app/support';
 import { Touch } from './app/touch';
 import { MATERIALS, defaults, type Conditions } from './physics/conditions';
+import { Sound } from './audio/sound';
 import { Cameras, type CamMode, type Fall } from './render/cameras';
 import { Dash } from './render/dash';
 import { Effects } from './render/effects';
@@ -138,6 +139,10 @@ function bitsAt(a: Sample, b: Sample, f: number) {
   if (!a.bits) return null; const y = b.bits ?? a.bits, x = a.bits; for (let o = 0; o < Q.length; o += PN) { const s = x[o + 3] * y[o + 3] + x[o + 4] * y[o + 4] + x[o + 5] * y[o + 5] + x[o + 6] * y[o + 6] < 0 ? -1 : 1; for (let k = 0; k < 7; k++) Q[o + k] = x[o + k] + (y[o + k] * (k > 2 ? s : 1) - x[o + k]) * f; Q[o + 7] = x[o + 7]; } return Q;
 }
 const FLANKS = PIECES.flatMap((p, i) => (p.name.startsWith('flank') ? [i] : []));
+const sound = new Sound(); dock.lastElementChild!.append(sound.el); if (import.meta.env.DEV) Object.assign(window, { sound });
+/** Sound follows the playhead, not the simulation. Called even when nothing is shown, so that it stops too. */
+let held = false; // the player is not ready yet, so their ride stands still
+const hear = (now: number) => sound.frame(now, ride.hidden || busy || !sim?.samples.length ? null : { take: sim, t: T, rate, playing: playing && !held, ear: view.cam.matrixWorld.elements });
 /** Throw up whatever the bike and rider disturb at sample `i`. `v` is the bike's velocity while it is still being ridden. */
 function stir(i: number, dt: number, v: THREE.Vector3 | null) {
   const S = sim!, a = S.samples[i], w = windXZ(), q = rig.k.P, split = a.bits && FLANKS.some((k) => a.bits![k * PN + 7]) && a.t > S.crashAt + 0.7, wheel = v && !a.pose[15] ? { x: q[18], y: q[19], z: q[20] - 0.3, vx: v.x, vy: v.y, loose: !S.surface.onRoad(q[18], q[19]) || c.surface === 'gravel' } : null; // the coolers sit behind the side panels
@@ -165,9 +170,10 @@ const lines = (on: boolean) => { path.show = oldPath.show = on; path.mesh.visibl
 /** Sharpness that proved too slow, and when it may be tried again. A 60 Hz screen never reports less than 16.7 ms, so anything that holds 60 counts as fast. */
 let last = 0, slow: number[] = [], rep = 0; const lid = { at: 2, until: 0, wait: 8000 };
 function frame(now: number) {
+  hear(now);
   const raw = (now - last) / 1000, dt = Math.min(0.06, raw); last = now; if (ride.hidden || !place || busy || !sim) return;
-  const held = live && coach.wait(dt), was = playing;
-  if (held) playing = false; // the player is not ready yet
+  held = live && coach.wait(dt); const was = playing;
+  if (held) playing = false;
   if (playing) { if (live) { read(dt); if (!sim.finished || T < doneAt()) { sim.advance(dt * rate); T = Math.max(0, sim.time - 1 / 60); time.max = String(end()); } else { live = false; playing = false; path.set(sim.samples, view.ground.surface, sim.road); icons(); report(); } if ((rep += dt) > 0.25) { rep = 0; report(); } } else { T += dt * rate; if (T >= end()) { T = end(); playing = false; icons(); } } }
   if (held) playing = was;
   coach.frame(T, dt, live, rate);
