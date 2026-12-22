@@ -49,6 +49,7 @@ export const IMAGERY: { id: string; name: string; credit: string; box: [number, 
   { id: 'cz', name: 'ČÚZK Ortofoto', credit: 'ČÚZK, CC BY 4.0', box: [48.5, 12, 51.1, 18.9], max: 20 },
   { id: 'es', name: 'PNOA orthophoto', credit: 'PNOA, IGN España, CC BY 4.0', box: [27.5, -18.3, 43.9, 4.4], max: 20 },
   { id: 'fr', name: 'IGN BD ORTHO', credit: 'IGN France, Licence Ouverte', box: [41.3, -5.3, 51.2, 9.7], max: 19 },
+  { id: 'nl', name: 'PDOK luchtfoto', credit: 'Beeldmateriaal Nederland / PDOK, CC BY 4.0', box: [50.7, 3.2, 53.7, 7.3], max: 20 },
   { id: 'us', name: 'USGS imagery', credit: 'USGS, public domain', box: [24, -125, 49.6, -66], max: 16 },
   { id: 's2', name: 'Sentinel-2 cloudless', credit: 'Sentinel-2 cloudless by EOX (contains modified Copernicus data 2020), CC BY-NC-SA 4.0', box: [-90, -180, 90, 180], max: 14 },
 ];

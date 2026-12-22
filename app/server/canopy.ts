@@ -84,9 +84,16 @@ async function world(w: Want): Promise<Grid> {
     for (let j = 0; j < w.n; j++) for (let i = 0; i < w.n; i++) { const v = f(b.x0 + (i + 0.5) * b.step, b.y1 - (j + 0.5) * b.step); if (v === v) g[j * w.n + i] = v >= 255 ? 0 : v; }
   } return g;
 }
+/** Puts a JPEG inside a TIFF, because the TIFF reader brings a JPEG decoder along. Colours come out as brightness and two colour differences. */
+function wrapped(j: Uint8Array): ArrayBuffer {
+  let p = 2, W = 0, H = 0; while (p < j.length && !W) { const m = j[p + 1]; if (m >= 0xc0 && m <= 0xc2) { H = j[p + 5] * 256 + j[p + 6]; W = j[p + 7] * 256 + j[p + 8]; if (j[p + 9] !== 3) throw new Error('not a colour photo'); } else p += 2 + j[p + 2] * 256 + j[p + 3]; } if (!W) throw new Error('unreadable photo');
+  const tags = [[256, 4, 1, W], [257, 4, 1, H], [258, 3, 3, 134], [259, 3, 1, 7], [262, 3, 1, 6], [273, 4, 1, 140], [277, 3, 1, 3], [278, 4, 1, H], [279, 4, 1, j.length], [284, 3, 1, 1]], o = new ArrayBuffer(140 + j.length), v = new DataView(o); v.setUint16(0, 0x4949); v.setUint16(2, 42, true); v.setUint32(4, 8, true); v.setUint16(8, tags.length, true);
+  tags.forEach(([id, type, n, x], i) => { const q = 10 + i * 12; v.setUint16(q, id, true); v.setUint16(q + 2, type, true); v.setUint32(q + 4, n, true); v.setUint32(q + 8, x, true); }); for (let i = 0; i < 3; i++) v.setUint16(134 + i * 2, 8, true); new Uint8Array(o).set(j, 140); return o;
+}
 /** Greenness from an infrared photo, -1 to 1, evened out over 2.5 m because shadows are noisy. Null when the photo is blank here. */
 async function greenness(w: Want, url: string): Promise<Grid | null> {
-  const t = await fromArrayBuffer(await (await get(url)).arrayBuffer()), im = await t.getImage(), W = im.getWidth(), H = im.getHeight(), ch = im.getSamplesPerPixel(), d = (await im.readRasters({ interleave: true })) as unknown as ArrayLike<number>; let blank = 0; for (let i = 0; i < W * H; i++) if ((d[i * ch] > 249 && d[i * ch + 1] > 249 && d[i * ch + 2] > 249) || !(d[i * ch] + d[i * ch + 1] + d[i * ch + 2])) blank++; if (blank > W * H * 0.03) return null;
+  const body = await (await get(url)).arrayBuffer(), jpg = new Uint8Array(body, 0, 2)[0] === 0xff, im = await (await fromArrayBuffer(jpg ? wrapped(new Uint8Array(body)) : body)).getImage(), W = im.getWidth(), H = im.getHeight(), ch = im.getSamplesPerPixel(), d = (await im.readRasters({ interleave: true })) as unknown as Uint8Array; if (jpg) for (let i = 0; i < W * H * 3; i += 3) { const y = d[i], b = d[i + 1] - 128, r = d[i + 2] - 128; d[i] = Math.max(0, Math.min(255, y + 1.402 * r)); d[i + 1] = Math.max(0, Math.min(255, y - 0.344 * b - 0.714 * r)); d[i + 2] = Math.max(0, Math.min(255, y + 1.772 * b)); }
+  let blank = 0; for (let i = 0; i < W * H; i++) if ((d[i * ch] > 249 && d[i * ch + 1] > 249 && d[i * ch + 2] > 249) || !(d[i * ch] + d[i * ch + 1] + d[i * ch + 2])) blank++; if (blank > W * H * 0.03) return null;
   // running sums, so the averaging costs the same whatever its width
   const sum = (c: number) => { const o = new Float64Array((W + 1) * (H + 1)); for (let y = 0; y < H; y++) { let r = 0; for (let x = 0; x < W; x++) { r += d[(y * W + x) * ch + c]; o[(y + 1) * (W + 1) + x + 1] = o[y * (W + 1) + x + 1] + r; } } return o; }, nir = sum(0), red = sum(1), k = Math.max(1, Math.round((1.25 * W) / (2 * w.half))), g = new Float32Array(w.n * w.n);
   for (let j = 0; j < w.n; j++) for (let i = 0; i < w.n; i++) { const x = Math.floor(((i + 0.5) * W) / w.n), y = Math.floor(((j + 0.5) * H) / w.n), x0 = Math.max(0, x - k), x1 = Math.min(W, x + k + 1), y0 = Math.max(0, y - k), y1 = Math.min(H, y + k + 1), box = (o: Float64Array) => o[y1 * (W + 1) + x1] - o[y0 * (W + 1) + x1] - o[y1 * (W + 1) + x0] + o[y0 * (W + 1) + x0], a = box(nir), b = box(red); g[j * w.n + i] = (a - b) / (a + b + 1e-6); }
@@ -98,6 +105,7 @@ async function greenCz(w: Want): Promise<Grid | null> {
   const b = square(w), year = new Date().getFullYear(), one = (y: number) => greenness(w, `https://geoportal.cuzk.cz/WMS_ORTOFOTO_CIR/WMService.aspx?service=WMS&request=GetMap&version=1.3.0&layers=${y}&styles=&crs=EPSG:3857&bbox=${b.x0},${b.y0},${b.x1},${b.y1}&width=${PHOTO}&height=${PHOTO}&format=image/tiff`).catch(() => null);
   for (const pair of [[year - 1, year - 2], [year - 3, year - 4]]) { const [p, q] = await Promise.all(pair.map(one)); if (p ?? q) return p ?? q; } return null;
 }
+async function greenNl(w: Want): Promise<Grid | null> { const b = square(w); return greenness(w, `https://service.pdok.nl/hwh/luchtfotocir/wms/v1_0?service=WMS&request=GetMap&version=1.3.0&layers=Actueel_ortho25IR&styles=&crs=EPSG:3857&bbox=${b.x0},${b.y0},${b.x1},${b.y1}&width=${PHOTO}&height=${PHOTO}&format=image/jpeg`); }
 async function greenFr(w: Want): Promise<Grid | null> { const b = square(w); return greenness(w, `https://data.geopf.fr/wms-r/wms?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=ORTHOIMAGERY.ORTHOPHOTOS.IRC&STYLES=&CRS=EPSG:3857&BBOX=${b.x0},${b.y0},${b.x1},${b.y1}&WIDTH=${PHOTO}&HEIGHT=${PHOTO}&FORMAT=image/tiff`); }
 
 const SOURCES: { id: string; credit: string; box: [number, number, number, number]; read: (w: Want) => Promise<Grid>; green?: (w: Want) => Promise<Grid | null>; /** Can also read a few kilometres at once */ wide?: boolean }[] = [
@@ -105,7 +113,7 @@ const SOURCES: { id: string; credit: string; box: [number, number, number, numbe
   { id: 'cz', credit: 'Tree and building heights: ČÚZK, CC BY 4.0', box: [48.5, 12, 51.1, 18.9], read: czechia, green: greenCz, wide: true },
   { id: 'fr', credit: 'Tree and building heights: IGN LiDAR HD', box: [41.3, -5.3, 51.2, 9.7], read: france, green: greenFr, wide: true },
   { id: 'at', credit: 'Tree and building heights: BEV, CC BY 4.0', box: [46.3, 9.5, 49.1, 17.2], read: austria, wide: true },
-  { id: 'nl', credit: 'Tree and building heights: AHN, CC0', box: [50.7, 3.2, 53.7, 7.3], read: netherlands, wide: true },
+  { id: 'nl', credit: 'Tree and building heights: AHN, CC0', box: [50.7, 3.2, 53.7, 7.3], read: netherlands, green: greenNl, wide: true },
   { id: 'es', credit: 'Tree and building heights: PNOA-LiDAR, IGN España, CC BY 4.0', box: [27.5, -18.3, 43.9, 4.4], read: spain, wide: true },
   { id: 'world', credit: 'Tree heights: Meta and WRI, CC BY 4.0', box: [-60, -180, 80, 180], read: world },
 ];
@@ -119,7 +127,7 @@ export function trees(cacheDir = join(process.cwd(), '.cache')): Plugin {
   const handle = async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const u = new URL(req.url ?? '/', 'http://x'); if (u.pathname !== '/canopy') return next();
     const v = ['lat', 'lon', 'half', 'n'].map((k) => Number(u.searchParams.get(k))); if (v.some((q) => !Number.isFinite(q)) || Math.abs(v[0]) > 80 || Math.abs(v[1]) > 180 || !(v[2] > 0 && v[2] <= 1600) || !(v[3] >= 16 && v[3] <= 2048)) { res.statusCode = 400; return res.end('bad request'); }
-    const w: Want = { lat: v[0], lon: v[1], half: v[2], n: Math.round(v[3]) }, key = createHash('sha1').update(`canopy3:${w.lat.toFixed(5)},${w.lon.toFixed(5)},${w.half},${w.n}`).digest('hex'), dir = join(cacheDir, 'canopy'), f = join(dir, key);
+    const w: Want = { lat: v[0], lon: v[1], half: v[2], n: Math.round(v[3]) }, key = createHash('sha1').update(`canopy4:${w.lat.toFixed(5)},${w.lon.toFixed(5)},${w.half},${w.n}`).digest('hex'), dir = join(cacheDir, 'canopy'), f = join(dir, key);
     try {
       let p = busy.get(key); if (!p) { p = (async () => { try { return await readFile(f); } catch { /* not kept yet */ } const c = await canopy(w), out = Buffer.concat([Buffer.from(JSON.stringify({ source: c.id, credit: c.credit, unit: UNIT, n: w.n, half: w.half, green: !!c.green }) + '\n'), c.data, ...(c.green ? [c.green] : [])]); await mkdir(dir, { recursive: true }); await writeFile(`${f}.${process.pid}`, out); await rename(`${f}.${process.pid}`, f); return out; })().finally(() => busy.delete(key)); busy.set(key, p); }
       const out = await p; res.setHeader('Content-Type', 'application/octet-stream'); res.setHeader('Cache-Control', 'public, max-age=604800'); res.end(out);
