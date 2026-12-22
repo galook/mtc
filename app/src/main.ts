@@ -56,8 +56,7 @@ const link = () => (bend && place && !busy && !ride.hidden ? writeLink({ ...bend
 const address = keepAddress(link);
 const caption = () => { const k = sim!.corner, a = sim!.samples[between(sim!.samples, T).i]; return { place: place!.name, turn: `${Math.round(k.angle * 57.3)}° ${k.left ? 'left' : 'right'}, ${Math.round(k.radius)} m radius`, speed: a.v * 3.6, lean: a.lean * 57.3, credit: place!.credit.join(' · ') }; };
 const share = new Share({ canvas, link, caption, pause: (on) => { if (live) playing = !on; }, replay: () => { if (live || !sim?.samples.length) return 0; seek(0); playing = true; icons(); return end() / rate; }, playing: () => playing });
-dock.lastElementChild!.append(share.button);
-dock.append(share.el);
+dock.lastElementChild!.append(share.button, share.el);
 /** Puts back what a link holds, once its road is there. */
 async function restore(l: Linked) {
   Object.assign(c, linkedConditions(l, place!)); flip = l.back; mode = l.who; who.set(mode); setCam(l.view); pickPaint(panel.el, l.paint);
