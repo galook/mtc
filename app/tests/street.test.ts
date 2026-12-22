@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readCover } from '../src/world/cover';
 import type { Osm, OsmPoint, OsmWay } from '../src/world/geo';
 import type { RoadPath } from '../src/world/road';
-import { layStreet, type StreetSite } from '../src/world/street';
+import { layStreet, paving, type StreetSite } from '../src/world/street';
 import type { P2 } from '../src/world/roofs';
 
 const HALF = 60, box = (x: number, y: number, u: number, v = u): P2[] => [[x - u, y - v], [x + u, y - v], [x + u, y + v], [x - u, y + v], [x - u, y - v]], none: Osm = { ways: [], areas: [], trees: [], points: [] };
@@ -18,5 +18,7 @@ describe('street detail from the map', () => {
   it('moves a lamp off the carriageway and turns it to the road', () => { const [l] = lay({ points: [point(5, 10, 1, { highway: 'street_lamp' })] }).lamps; expect(l.y).toBeGreaterThan(3.2); expect(Math.sin(l.a)).toBeLessThan(-0.9); });
   it('stands a signal on the side the traffic drives on, facing it', () => { const p = [point(101, 0, 0, { highway: 'traffic_signals', 'traffic_signals:direction': 'forward' })], [r] = lay({ points: p }).signals, [l] = lay({ points: p }, true, false).signals; expect(r.y).toBeLessThan(-3); expect(l.y).toBeGreaterThan(3); expect(Math.cos(r.a)).toBeLessThan(-0.9); });
   it('leaves a gap where a wall meets the road, and hides tracks in tunnels', () => { const s = lay({ ways: [way({ barrier: 'wall' }, [[5, -9], [5, 9]], 2), way({ railway: 'tram', electrified: 'contact_line' }, [[-50, 0], [50, 0]], 3), way({ railway: 'rail', tunnel: 'yes' }, [[-50, 20], [50, 20]], 4)] }, false); expect(s.lines).toHaveLength(2); for (const l of s.lines) for (const [, y] of l.pts) expect(Math.abs(y)).toBeGreaterThan(3.2); expect(s.tracks).toHaveLength(1); expect(s.tracks[0]).toMatchObject({ street: true, wire: true }); });
+  it('lays no pavement over tram rails beside the road', () => { const p = lay({ ways: [way({ railway: 'tram' }, [[-50, 4.6], [50, 4.6]], 3)] }).pavements; expect(p.map((q) => q.side)).toEqual([-1]); });
+  it('knows what lies under a pavement', () => { const p = lay({}).pavements, on = paving(p, HALF), w = p[0].width[55]; expect(on(0, 3.5)).toBe(true); expect(on(0, -3.5)).toBe(true); expect(on(0, 0)).toBe(false); expect(on(0, 3 + w + 0.6)).toBe(false); });
   it('hangs wires only between mapped poles', () => { const w = way({ power: 'minor_line' }, [[-40, 30], [0, 30], [40, 30]], 6), s = lay({ ways: [w], points: [point(600, -40, 30, { power: 'pole' }), point(601, 0, 30, { power: 'pole' })] }, false); expect(s.poles).toHaveLength(2); expect(s.wires).toHaveLength(1); });
 });
