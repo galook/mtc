@@ -1,0 +1,5 @@
+// bun tools/weather.ts <name>: ride every saved real bend in one kind of weather and count the falls.
+import { ROADS, sim } from '../tests/roads'; import { toRun } from '../src/app/telemetry'; import { WEATHER } from '../tests/weather';
+const n = process.argv[2], o = WEATHER[n]; let ok = 0, t = 0; const bad: string[] = [], use: number[] = [];
+for (let i = 0; i < ROADS.length; i++) for (const b of [false, true]) { const s = sim(i, b, o); while (!s.finished && s.time < 45) s.tick(0.001); t++; const r = toRun(s.samples, s.corner.start, s.corner.end, s.road.ds, s.outcome, s.cause, true, ''); use.push(Math.round(r.maxUse)); if (s.outcome === 'made it') ok++; else bad.push(`${ROADS[i].name}${b ? ' back' : ''} ${s.outcome} ${(Math.min(...s.samples.map((q) => q.v)) * 3.6).toFixed(0)} km/h, wheel at ${((s.samples.find((q) => Math.abs(q.lean) > 0.9)?.s ?? 0) - s.corner.start).toFixed(0)} m`); }
+use.sort((a, b) => a - b); console.log(`${n}: ${ok}/${t}, grip used median ${use[22]} 90th ${use[39]}\n  ${bad.join('\n  ')}`);

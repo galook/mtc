@@ -1,0 +1,41 @@
+import { L, type Bike } from '../physics/bike';
+
+/** Something by the road that does not give way: a line on the ground with a thickness and a height. */
+export interface Solid { x0: number; y0: number; x1: number; y1: number; /** Ground level and height above it */ z: number; top: number; r: number; /** Which way it faces, towards the road; 0, 0 for things you can hit from any side */ nx: number; ny: number; what: 'guardrail' | 'stone' | 'tree' }
+/** A contact with one of them. */
+export interface Knock { x: number; y: number; z: number; /** Height above the ground */ up: number; force: number; into: number; vx: number; vy: number; what: Solid['what'] }
+const CELL = 4;
+/** Everything solid beside the road, sorted into squares so only the nearest few are ever checked. */
+export class Solids {
+  private grid = new Map<string, Solid[]>(); count = 0;
+  add(s: Solid) { this.count++; const k = new Set([this.key(s.x0, s.y0), this.key(s.x1, s.y1)]); for (const q of k) { const l = this.grid.get(q); if (l) l.push(s); else this.grid.set(q, [s]); } }
+  private key(x: number, y: number) { return `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`; }
+  near(x: number, y: number, out: Set<Solid>) { out.clear(); for (const a of [-CELL, 0, CELL]) for (const b of [-CELL, 0, CELL]) for (const s of this.grid.get(this.key(x + a, y + b)) ?? []) out.add(s); return out; }
+}
+const hit = { nx: 0, ny: 0, pen: 0 };
+/** How deep a ball of radius `pad` is inside `s`, and the way out. `cx, cy` is the middle of whatever the ball belongs to: once that is past a rail, the rail lets go. */
+export function inside(s: Solid, x: number, y: number, z: number, pad: number, cx: number, cy: number): typeof hit | null {
+  if (z > s.z + s.top || z < s.z - 1.5) return null; const ex = s.x1 - s.x0, ey = s.y1 - s.y0, l = ex * ex + ey * ey, u = l > 0 ? ((x - s.x0) * ex + (y - s.y0) * ey) / l : 0;
+  if (s.nx || s.ny) { if (u < 0 || u > 1) return null; const d = (x - s.x0) * s.nx + (y - s.y0) * s.ny, pen = s.r + pad - d; if (pen <= 0 || d < -0.9 || (cx - s.x0) * s.nx + (cy - s.y0) * s.ny < -0.3) return null; hit.nx = s.nx; hit.ny = s.ny; hit.pen = pen; return hit; }
+  const q = Math.max(0, Math.min(1, u)), dx = x - s.x0 - ex * q, dy = y - s.y0 - ey * q, d = Math.hypot(dx, dy); if (d >= s.r + pad || d < 1e-6) return null; hit.nx = dx / d; hit.ny = dy / d; hit.pen = s.r + pad - d; return hit;
+}
+
+const TYRES: [number, [number, number, number]][] = [[L.fork, [1.78, 0, 0.32]], [L.swing, [-0.28, 0, 0.31]]];
+/** Pushes the bike off the solids it runs into. Works as an extra force in the bike's own equations of motion. */
+export class Barrier {
+  hits: Knock[] = []; private set = new Set<Solid>(); private at = [1e9, 1e9];
+  constructor(private solids: Solids) {}
+  get force() { return this.hits.reduce((a, h) => Math.max(a, h.force), 0); }
+  push = (b: Bike) => {
+    this.hits.length = 0; const c = b.pos; if (Math.hypot(c[0] - this.at[0], c[1] - this.at[1]) > 1) { this.solids.near(c[0], c[1], this.set); this.at = [c[0], c[1]]; } if (!this.set.size) return;
+    const one = (link: number, p: ArrayLike<number>, pad: number) => {
+      const x = b.point(link, p); for (const s of this.set) {
+        const q = inside(s, x[0], x[1], x[2], pad, c[0], c[1]); if (!q) continue; const o = link * 3, W = b.W, V = b.V, dx = x[0] - b.P[o], dy = x[1] - b.P[o + 1], dz = x[2] - b.P[o + 2], vx = V[o] + W[o + 1] * dz - W[o + 2] * dy, vy = V[o + 1] + W[o + 2] * dx - W[o] * dz, vz = V[o + 2] + W[o] * dy - W[o + 1] * dx;
+        const vn = vx * q.nx + vy * q.ny; if (b.riderOn && (vn > -1.2 || x[2] - s.z > 0.55)) continue; // a rider in control can lean the bars over a rail or brush along it
+        const N = Math.max(0, Math.min(20000, 1.3e5 * q.pen - 4200 * vn)); if (N <= 0) continue; const sx = vx - vn * q.nx, sy = vy - vn * q.ny, sl = Math.hypot(sx, sy, vz), f = (0.25 * N) / Math.max(0.3, sl); b.force(link, x[0], x[1], x[2], q.nx * N - sx * f, q.ny * N - sy * f, -vz * f);
+        this.hits.push({ x: x[0], y: x[1], z: x[2], up: Math.max(0, x[2] - s.z), force: N, into: Math.max(0, -vn), vx: sx, vy: sy, what: s.what }); return;
+      }
+    };
+    for (const h of b.p.hard) one(h.link, h.p, 0.03); for (const [l, p] of TYRES) one(l, p, 0.05);
+  };
+}

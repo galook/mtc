@@ -1,0 +1,39 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "turn-sim",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--dir",
+        "app",
+        "dev"
+      ],
+      "port": 5199
+    },
+    {
+      "name": "turn-sim-build",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--dir",
+        "app",
+        "preview"
+      ],
+      "port": 5200
+    },
+    {
+      "name": "gfx-test",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--dir",
+        "/private/tmp/claude-501/s/598566775547/scratchpad/mirror",
+        "exec",
+        "vite",
+        "--port",
+        "5231",
+        "--strictPort"
+      ],
+      "port": 5231
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+{
+ "asphalt": {
+  "size": 4.04,
+  "mean": [
+   0.2432,
+   0.2274,
+   0.2153
+  ],
+  "from": "https://polyhaven.com/a/asphalt_04"
+ },
+ "cracked": {
+  "size": 3.0,
+  "mean": [
+   0.1161,
+   0.1143,
+   0.1019
+  ],
+  "from": "https://polyhaven.com/a/asphalt_02"
+ },
+ "setts": {
+  "size": 2.5,
+  "mean": [
+   0.0848,
+   0.0742,
+   0.0597
+  ],
+  "from": "https://polyhaven.com/a/patterned_cobblestone"
+ },
+ "turf": {
+  "size": 2.0,
+  "mean": [
+   0.3199,
+   0.2356,
+   0.1063
+  ],
+  "from": "https://polyhaven.com/a/leafy_grass"
+ },
+ "meadow": {
+  "size": 2.0,
+  "mean": [
+   0.2917,
+   0.2482,
+   0.1197
+  ],
+  "from": "https://polyhaven.com/a/forrest_ground_01"
+ },
+ "gravel": {
+  "size": 2.0,
+  "mean": [
+   0.4237,
+   0.4023,
+   0.3473
+  ],
+  "from": "https://polyhaven.com/a/gravel_floor_02"
+ },
+ "rock": {
+  "size": 2.7,
+  "mean": [
+   0.2319,
+   0.1451,
+   0.0835
+  ],
+  "from": "https://polyhaven.com/a/rock_face_03"
+ },
+ "litter": {
+  "size": 2.3,
+  "mean": [
+   0.0712,
+   0.0466,
+   0.0189
+  ],
+  "from": "https://polyhaven.com/a/forest_leaves_03"
+ }
+}

@@ -1,0 +1,70 @@
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { join } from 'node:path';
+import type { Plugin } from 'vite';
+
+/**
+ * Small caching proxy for the open map services the app reads. Only the hosts listed here
+ * can be reached, every reply is kept on disk, and requests carry a generic client name.
+ */
+const UA = 'turn-sim/0.1';
+type Tile = (z: string, x: string, y: string) => string;
+export const TILES: Record<string, Tile> = {
+  dem: (z, x, y) => `https://tiles.mapterhorn.com/${z}/${x}/${y}.webp`,
+  at: (z, x, y) => `https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/${z}/${y}/${x}.jpeg`,
+  ch: (z, x, y) => `https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/${z}/${x}/${y}.jpeg`,
+  fr: (z, x, y) => `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&FORMAT=image/jpeg&TILEMATRIXSET=PM&TILEMATRIX=${z}&TILEROW=${y}&TILECOL=${x}`,
+  cz: (z, x, y) => `https://ags.cuzk.gov.cz/arcgis1/rest/services/ORTOFOTO_WM/MapServer/tile/${z}/${y}/${x}`,
+  es: (z, x, y) => `https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX=${z}&TILEROW=${y}&TILECOL=${x}`,
+  us: (z, x, y) => `https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/${z}/${y}/${x}`,
+  s2: (z, x, y) => `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/${z}/${y}/${x}.jpg`,
+};
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+
+/** Map tiles are published under a dated address that changes every week or so. */
+let vec: { at: number; url: Promise<string> } | null = null;
+const vecUrl = (get: (u: string) => Promise<{ body: Buffer }>) => { if (!vec || Date.now() - vec.at > 6 * 3600e3) { const url = get('https://tiles.openfreemap.org/planet').then((r) => String(JSON.parse(r.body.toString()).tiles[0])); url.catch(() => { vec = null; }); vec = { at: Date.now(), url }; } return vec.url; };
+
+export function geo(cacheDir = join(process.cwd(), '.cache')): Plugin {
+  const inflight = new Map<string, Promise<{ body: Buffer; type: string; status: number }>>();
+  const cached = (key: string, load: () => Promise<{ body: Buffer; type: string; status: number }>) => {
+    const h = createHash('sha1').update(key).digest('hex'), dir = join(cacheDir, h.slice(0, 2)), f = join(dir, h);
+    let p = inflight.get(h);
+    if (!p) {
+      p = (async () => {
+        try { const raw = await readFile(f), n = raw.indexOf(10), m = JSON.parse(raw.subarray(0, n).toString()); return { body: raw.subarray(n + 1), type: m.type, status: m.status }; } catch { /* not cached yet */ }
+        const r = await load();
+        if (r.status === 200 || r.status === 404) { await mkdir(dir, { recursive: true }); const t = `${f}.${process.pid}.${Math.random().toString(36).slice(2)}`; await writeFile(t, Buffer.concat([Buffer.from(JSON.stringify({ type: r.type, status: r.status }) + '\n'), r.body])); await rename(t, f); }
+        return r;
+      })().finally(() => inflight.delete(h));
+      inflight.set(h, p);
+    }
+    return p;
+  };
+  const get = async (url: string, ms: number, init: RequestInit = {}) => { const r = await fetch(url, { ...init, headers: { 'User-Agent': UA, ...(init.headers as object) }, signal: AbortSignal.timeout(ms) }); return { body: Buffer.from(await r.arrayBuffer()), type: r.headers.get('content-type') ?? 'application/octet-stream', status: r.status }; };
+  /** Mirrors answer 200 with an HTML error page when overloaded, so check that it really is map data. */
+  const osmJson = (b: Buffer) => { const j = JSON.parse(b.toString()); if (!Array.isArray(j.elements) || !j.elements.length) throw new Error('There is no road data for this spot. Try another one.'); return b; };
+  /** Services that failed a moment ago are left alone for a while. */
+  const rest = new Map<string, number>(), up = (u: string) => (rest.get(u) ?? 0) < Date.now(), tired = (u: string) => (e: unknown) => { if (!/no road data/.test(String((e as Error).message))) rest.set(u, Date.now() + 90e3); throw e; };
+  const osm = async (s: number, w: number, n: number, e: number) => {
+    const q = `[out:json][timeout:20];(way(${s},${w},${n},${e})[highway];way(${s},${w},${n},${e})[building];way(${s},${w},${n},${e})[natural];way(${s},${w},${n},${e})[landuse];way(${s},${w},${n},${e})[barrier];way(${s},${w},${n},${e})[waterway];relation(${s},${w},${n},${e})[type=multipolygon][natural];relation(${s},${w},${n},${e})[type=multipolygon][landuse];);out body;>;out skel qt;`;
+    const over = OVERPASS.filter(up).map((u) => get(u, 9000, { method: 'POST', body: new URLSearchParams({ data: q }) }).then((r) => osmJson(r.body)).catch(tired(u)));
+    const api = new Promise<Buffer>((ok, no) => setTimeout(() => get(`https://api.openstreetmap.org/api/0.6/map.json?bbox=${w},${s},${e},${n}`, 9000, { headers: { Accept: 'application/json' } }).then((r) => ok(osmJson(r.body))).catch(no), over.length ? 2500 : 0));
+    api.catch(() => {}); over.forEach((p) => p.catch(() => {}));
+    try { return { body: await Promise.any([...over, api]), type: 'application/json', status: 200 }; } catch (e) { const all = (e as AggregateError).errors ?? [e]; throw new Error(all.find((x: Error) => /no road data/.test(x.message))?.message ?? 'The map service did not answer. Try again in a moment.'); }
+  };
+  const handle = async (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    const u = new URL(req.url ?? '/', 'http://x'); if (!u.pathname.startsWith('/geo/')) return next();
+    const send = (r: { body: Buffer; type: string; status: number }) => { res.statusCode = r.status; res.setHeader('Content-Type', r.type); res.setHeader('Cache-Control', 'public, max-age=604800'); res.end(r.body); };
+    try {
+      const m = /^\/geo\/tile\/(\w+)\/(\d+)\/(\d+)\/(\d+)$/.exec(u.pathname);
+      if (m?.[1] === 'vec') { if (+m[2] !== 14) { res.statusCode = 400; return res.end('bad zoom'); } const url = (await vecUrl((u) => get(u, 8000))).replace('{z}', m[2]).replace('{x}', m[3]).replace('{y}', m[4]); return send(await cached(url, () => get(url, 12000))); }
+      if (m && TILES[m[1]]) { const url = TILES[m[1]](m[2], m[3], m[4]); return send(await cached(url, () => get(url, 15000))); }
+      if (u.pathname === '/geo/osm') { const b = (u.searchParams.get('bbox') ?? '').split(',').map(Number); if (b.length !== 4 || b.some((v) => !Number.isFinite(v)) || b[2] - b[0] > 0.05 || b[3] - b[1] > 0.08) { res.statusCode = 400; return res.end('bad bbox'); } const k = b.map((v) => v.toFixed(5)); return send(await cached(`osm3:${k}`, () => osm(+k[0], +k[1], +k[2], +k[3]))); }
+      if (u.pathname === '/geo/search') { const q = (u.searchParams.get('q') ?? '').slice(0, 120); return send(await cached(`q:${q}`, () => get(`https://photon.komoot.io/api/?limit=6&q=${encodeURIComponent(q)}`, 8000))); }
+      res.statusCode = 404; res.end();
+    } catch (e) { res.statusCode = 502; res.end(String((e as Error).message ?? e)); }
+  };
+  return { name: 'geo', configureServer(s) { s.middlewares.use(handle); }, configurePreviewServer(s) { s.middlewares.use(handle); } };
+}
