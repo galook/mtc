@@ -66,7 +66,8 @@ dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; font-size: 1
 .right .scroll > .quiet { margin: 12px 0 0 -8px; } .nums { margin-top: 8px; max-height: 280px; overflow: auto; } .nums th { font-weight: 400; color: var(--ink3); font-size: 13px; position: sticky; top: 0; background: var(--deep); } .nums th, .nums td { text-align: right; padding: 2px 4px; }
 
 .loading { position: fixed; inset: 0; display: grid; place-items: center; background: var(--page); } .loading > div { width: 320px; display: grid; gap: 12px; } .loading p { color: var(--ink2); min-height: 20px; } .bar { height: 4px; border-radius: 2px; background: var(--raise); overflow: hidden; } .bar i { display: block; height: 100%; background: var(--amber); transform-origin: 0 0; transform: scaleX(0); transition: transform .4s var(--ease); }
-@media (max-width: 720px) { .picker { grid-template-columns: 1fr; grid-template-rows: 1fr 40vh; } .ride.open-left, .ride.open-right { --l: 0px; --r: 0px; } .panel.left, .panel.right { width: min(100%, 340px); z-index: 1; } .hud { transform: scale(.8); transform-origin: 0 0; margin-right: -35px; } .top { flex-wrap: wrap; } }
+/* the ride on a small screen: src/app/touch.css */
+@media (max-width: 720px) { .picker { grid-template-columns: 1fr; grid-template-rows: 1fr 40vh; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 @container (max-width: 840px) { .menu > button span { display: none; } }
 @container (max-width: 700px) { .dock { flex-wrap: wrap; } .dock > input { order: -2; flex-basis: calc(100% - 80px); } .dock output { order: -1; } .dock .menu:first-of-type { margin-left: auto; } }

@@ -11,10 +11,12 @@ It needs an internet connection for the maps, terrain and aerial photos, and a b
 
 Keys: W throttle, S brake, Space rear brake, A and D left and right, Q and E hang off (no help mode), R start again, O settings, I ride data, H hide everything but the picture, 1 to 5 views.
 
+On a phone: the left thumb steers, the right thumb pushes up for throttle and down to brake, and a button works the rear brake. Settings has "This device" at the end, with tilt steering and the picture detail. Phones start with the light set of textures; `?detail=full` or `?detail=light` in the address asks for one.
+
 - `src/physics` the bike, tyres, rider and falls. No graphics, runs in tests.
 - `src/world` turns map data and terrain into a road.
 - `src/render` the 3D picture. `src/app` map, settings, charts and the layout around the picture.
 - `server/geo.ts` fetches and keeps road data for the page.
-- `tools/blender` builds the bike and rider models. `tools/roads.ts`, `tools/weather.ts` and `tools/keys.ts` ride every built-in bend.
+- `tools/blender` builds the bike and rider models. `tools/roads.ts`, `tools/weather.ts` and `tools/keys.ts` ride every built-in bend. `tools/phone.ts` rides one on an emulated phone with real touch events.
 
 It is a model, not a measurement. Do not use it to judge a safe speed on a real road.

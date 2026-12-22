@@ -2,9 +2,10 @@
  * Rides a bend on an emulated phone with real touch events, in a headless Chrome.
  *
  *     pnpm dev                                        # in another terminal
- *     node tools/phone.ts [ride|look|size] [options]
+ *     node tools/phone.ts [ride|look|check|size|message] [options]
  *
  * ride: rides the bend with two thumbs and prints how it ended. look: only takes pictures. size: prints what is downloaded and held in memory.
+ * check: pinches, double taps, opens the sheets, goes full screen, tilts, and says what did not behave. message: takes WebGPU and WebGL 2 away.
  * --at=lat,lon  --url=http://localhost:5199  --mode=assist|raw  --side (phone on its side)  --detail=light|full  --out=folder for pictures
  */
 import { spawn } from 'node:child_process';
@@ -40,13 +41,27 @@ let code = 0; try {
   for (const d of ['Page', 'Runtime', 'Log', 'Network']) await cdp(`${d}.enable`); await cdp('Network.setCacheDisabled', { cacheDisabled: true });
   await cdp('Emulation.setDeviceMetricsOverride', { width: W, height: H, deviceScaleFactor: 2, mobile: true, screenOrientation: side ? { type: 'landscapePrimary', angle: 90 } : { type: 'portraitPrimary', angle: 0 } }); await cdp('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
   await cdp('Emulation.setSafeAreaInsetsOverride', { insets: side ? { left: 47, right: 47, bottom: 21, top: 0 } : { top: 47, bottom: 34, left: 0, right: 0 } }).catch(() => {});
-  if (arg('before')) await cdp('Page.addScriptToEvaluateOnNewDocument', { source: arg('before') });
+  if (what === 'message') await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `Object.defineProperty(navigator, 'gpu', { get: () => undefined }); const make = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, ...a) { return /webgl/.test(k) ? null : make.call(this, k, ...a); };` });
   const t0 = Date.now(); await cdp('Page.navigate', { url: `${base}/${arg('detail') ? `?detail=${arg('detail')}` : ''}#${at}` });
-  if (what === 'message') { await until(`document.querySelector('.nogfx')`, 15000); console.log(await js(`document.querySelector('.nogfx').innerText`)); await shot('message'); }
+  if (what === 'message') {  await until(`document.querySelector('.nogfx')`, 15000); console.log(await js(`document.querySelector('.nogfx').innerText`)); await shot('message'); }
   else {
     await until(`document.querySelector('.ride') && !document.querySelector('.ride').hidden && document.querySelector('.loading').hidden && document.querySelector('.hud b').textContent`); log(`ready after ${((Date.now() - t0) / 1000).toFixed(1)} s:`, await js(`document.querySelector('.panel.left h2').textContent + ', ' + document.querySelector('.panel.left .note').textContent`)); await sleep(800); log(await js(`(async () => { const g = await navigator.gpu?.requestAdapter(), n = await new Promise((r) => { let k = 0; const t = performance.now(), f = () => (performance.now() - t > 1000 ? r(k) : (k++, requestAnimationFrame(f))); f(); }); return n + ' frames a second, ' + (g ? g.info.vendor + ' ' + g.info.architecture + (g.info.isFallbackAdapter ? ' (software)' : '') : 'no WebGPU'); })()`));
     if (what === 'size') { console.log(`downloaded ${(bytes / 1e6).toFixed(1)} MB in ${files} files`); for (const [k, [n, b]] of kinds) console.log(`  ${k}: ${(b / 1e6).toFixed(2)} MB, ${n} files`); const m = await js<any>(`window.app && { gpu: app.view.gpu, tex: app.view.r.info.memory.texturesSize, all: app.view.r.info.memory.total, tri: app.view.r.info.render.triangles }`); if (m) console.log(`${m.gpu}: textures ${(m.tex / 1e6).toFixed(0)} MB, all buffers ${(m.all / 1e6).toFixed(0)} MB, ${(m.tri / 1e6).toFixed(2)} million triangles a frame`); }
     if (what === 'look') { await shot('watch'); for (const q of arg('tap').split('|').filter(Boolean)) { await tap(q); await sleep(400); await shot(q.replace(/\W+/g, '-')); } }
+    if (what === 'check') {
+      const ok = (t: string, good: boolean, more: unknown = '') => { log(good ? 'ok  ' : 'BAD ', t, more); if (!good) code = 1; }, still = async (t: string) => { const v = await js<number[]>('[visualViewport.scale, scrollY, visualViewport.offsetTop]'); ok(`${t} leaves the page as it is`, v[0] === 1 && !v[1] && !v[2], v); };
+      const pinch = async (y: number) => { await press('a', W / 2 - 30, y); await press('b', W / 2 + 30, y); for (let k = 1; k <= 6; k++) { await slide('a', W / 2 - 30 - k * 12, y); await slide('b', W / 2 + 30 + k * 12, y); } await lift('a'); await lift('b'); };
+      await js(`app.setCam('orbit')`); const far = await js<number>(`(app.cams ?? {}).orbit?.d ?? 0`); await pinch(H * 0.45); await still('a pinch on the picture'); void far; await js(`app.setCam('chase')`);
+      const [dx, dy] = (await middle('.dock'))!; for (let k = 0; k < 2; k++) { await press('a', dx, dy); await lift('a'); } await still('a double tap on the dock');
+      if (await middle('.dock [aria-label="Full screen"]')) { await js(`(() => { window.seen = []; const b = document.querySelector('.dock [aria-label="Full screen"]'), ask = Element.prototype.requestFullscreen; for (const t of ['pointerdown', 'pointerup', 'click']) b.addEventListener(t, () => seen.push(t)); Element.prototype.requestFullscreen = function (o) { const p = ask.call(this, o); p.then(() => seen.push('granted'), (e) => seen.push(String(e))); return p; }; })()`); await tap('.dock [aria-label="Full screen"]'); await until('document.fullscreenElement || seen.length > 3', 4000).catch(() => {}); ok('full screen', await js('!!document.fullscreenElement'), await js('seen.join()')); await js('document.fullscreenElement && document.exitFullscreen()'); await sleep(300); } else ok('full screen button', false);
+      await tap('.bar-r button'); await sleep(400); await shot('data'); await tap('.panel.right .shut'); await sleep(300); await tap('.bar-l button'); await sleep(400); await shot('settings');
+      await js(`(() => { const d = [...document.querySelectorAll('.panel.left details')].at(-1); d.open = true; d.scrollIntoView({ block: 'end' }); })()`); await sleep(200); await cdp('DeviceOrientation.setDeviceOrientationOverride', { alpha: 0, beta: 50, gamma: 0 }); await tap('.check.tilt'); await sleep(300); await shot('device'); ok('tilt steering can be switched on', await js(`document.querySelector('.check.tilt input').checked`), await js(`document.querySelector('.check.tilt + .note').textContent`));
+      await tap('.panel.left .shut'); await js(`app.mode(${JSON.stringify(mode)})`); await sleep(300); ok('the ride waits for a thumb', await js(`document.querySelector('.ride').dataset.touch === 'ready' && app.sim.time < 0.01`));
+      const input = () => js<any>('({ ...app.sim.input })'), lean = side ? { alpha: 0, beta: 20, gamma: -40 } : { alpha: 0, beta: 0, gamma: 20 }; await cdp('DeviceOrientation.setDeviceOrientationOverride', lean); await sleep(200); const i1 = await input(); ok('right edge down steers right', i1.steer > 0.4, i1.steer); await cdp('DeviceOrientation.setDeviceOrientationOverride', { alpha: 0, beta: 0, gamma: 0 }); await sleep(200);
+      const D = (await middle('.touch .rear'))!; await press('a', ...D); const i2 = await input(); ok('rear brake', i2.rear > 0.5, i2.rear); await lift('a'); const i3 = await input(); ok('letting go releases it', i3.rear === 0, i3.rear);
+      const R = (await middle('.touch .lever .base'))!; for (let k = 0; k < 2; k++) { await press('a', ...R); await lift('a'); } await still('a double tap on the lever');
+      await press('a', R[0], R[1] + 20); await slide('a', R[0], R[1] - 60); const i4 = await input(); ok('full throttle at the top', i4.throttle > 0.95 && !i4.brake, i4.throttle); await slide('a', R[0], R[1] + 80); const i5 = await input(); ok('brake at the bottom', i5.brake > 0.9 && i5.throttle < 0.2, i5.brake); await lift('a');
+    }
     if (what === 'ride') {
       await js(`app.mode(${JSON.stringify(mode)})`); await sleep(400); console.log('waiting for a thumb:', await js(`app.sim.time < 0.01`)); await shot('ready');
       const L = (await middle('.touch .steer .base'))!, R = (await middle('.touch .lever .base'))!; if (!L || !R) throw new Error('No touch controls on the screen'); await press('left', ...L); await press('right', ...R);

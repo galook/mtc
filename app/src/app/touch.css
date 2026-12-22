@@ -3,6 +3,8 @@
  * `.touches` is on <html> once there is a finger, `.small` when the window is a phone's, upright or on its side.
  * `data-touch` on the ride says how far a ride by touch is: off, ready, go or rest.
  */
+/* how much of the picture is covered from below; typed, so that a script reads it in pixels */
+@property --b { syntax: '<length>'; inherits: true; initial-value: 0px; }
 :root { --st: env(safe-area-inset-top, 0px); --sr: env(safe-area-inset-right, 0px); --sb: env(safe-area-inset-bottom, 0px); --sl: env(safe-area-inset-left, 0px); }
 
 /* the page itself never scrolls, bounces or zooms under a thumb */
@@ -18,7 +20,7 @@
 .touch .lever .base::before, .touch .lever em { content: ''; position: absolute; left: 0; right: 0; height: 50%; } .touch .lever .base::before { bottom: 50%; background: var(--amber); opacity: .75; transform-origin: 50% 100%; transform: scaleY(max(0, var(--v, 0))); } .touch .lever em { top: 50%; background: var(--bad); opacity: .6; transform-origin: 50% 0; transform: scaleY(max(0, var(--v, 0) * -1)); }
 .touch .rear { position: absolute; right: calc(104px + var(--sr)); bottom: calc(36px + var(--sb)); width: 64px; height: 64px; border-radius: 50%; background: rgb(15 15 16 / .62); font-size: 13px; line-height: 16px; font-weight: 400; padding: 0 12px; white-space: normal; touch-action: none; } .touch .rear.held { background: var(--bad); color: #1b0a0a; }
 .touch .quick { position: absolute; right: calc(12px + var(--sr)); top: calc(12px + var(--st)); display: flex; gap: 8px; } .touch .quick button { width: 44px; height: 44px; }
-.touch .on { position: absolute; left: 50%; bottom: calc(152px + var(--sb)); translate: -50% 0; padding: 0 24px; display: none; } [data-touch=rest] .touch .on { display: inline-flex; } [data-touch=rest] .touch :is(.zone, .rear, .quick) { display: none; }
+.touch .on { position: absolute; left: 50%; bottom: calc(152px + var(--sb)); translate: -50% 0; padding: 0 24px; display: none; } [data-touch=rest] .touch .on { display: inline-flex; } .touches [data-touch=rest] .dock :is([aria-label=Play], [aria-label=Pause]) { display: none; } [data-touch=rest] .touch :is(.zone, .rear, .quick) { display: none; }
 /* while the thumbs are at work the rest of the screen is the picture */
 .touches .ride:is([data-touch=ready], [data-touch=go]) :is(.dock, .bar-l, .bar-r) { display: none; } .touches .ride:is([data-touch=ready], [data-touch=go]) .foot { bottom: calc(240px + var(--sb)); }
 .touches .ride:is([data-touch=ready], [data-touch=go]) { --b: 160px; }
@@ -41,13 +43,13 @@ html:not(.touches) .check.tilt, html:not(.touches) .check.tilt + .note { display
 .small .ride:is(.open-left, .open-right) { --l: 0px; --r: 0px; } .small .panel { padding-bottom: var(--sb); }
 @media (orientation: portrait) {
   .small .panel:is(.left, .right) { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 60%; border-radius: 16px 16px 0 0; transform: translateY(100%); } .small .panel.open { transform: none; }
-  .small .ride:is(.open-left, .open-right) { --b: 500px; } .small .ride:is(.open-left, .open-right) :is(.foot, .bar-l, .bar-r, .touch, .credit) { display: none; }
+  .small .ride:is(.open-left, .open-right) { --b: 60vh; } .small .ride:is(.open-left, .open-right) :is(.foot, .bar-l, .bar-r, .touch, .credit) { display: none; }
   .small .top { flex-wrap: nowrap; } .small .top > :is(.bar-l, .bar-r) { margin: 0; flex-direction: column; align-items: stretch; } .small .top > .bar-l { margin-left: auto; }
 }
 @media (orientation: landscape) {
   .small .panel:is(.left, .right) { width: calc(320px + var(--sl)); } .small .panel.left { padding-left: var(--sl); } .small .panel.right { padding-right: var(--sr); }
   .small .ride.open-left { --l: 320px; } .small .ride.open-right { --r: 320px; } .small .ride:is(.open-left, .open-right) :is(.foot, .touch) { display: none; } .small .ride.open-left .top { display: none; }
-  .small .foot { max-width: 640px; margin: 0 auto; } .small .dock { flex-wrap: nowrap; } .small .dock > input { flex: 1 1 80px; } .touch .on { bottom: calc(96px + var(--sb)); }
+  .small .foot { max-width: 760px; margin: 0 auto; } .small .result dl { grid-column: auto; flex-wrap: nowrap; gap: 4px 16px; } .small .acts { grid-column: auto; flex-wrap: nowrap; } .small .result dt { white-space: nowrap; font-size: 12px; } .small .acts button { padding: 0 10px; } .small .dock { flex-wrap: nowrap; } .small .dock > input { flex: 1 1 80px; } .touch .on { bottom: calc(96px + var(--sb)); }
   .touches .ride:is([data-touch=ready], [data-touch=go]) { --b: 0px; } .touches .ride:is([data-touch=ready], [data-touch=go]) .foot { bottom: calc(28px + var(--sb)); left: calc(208px + var(--sl)); right: calc(180px + var(--sr)); }
 }
 
