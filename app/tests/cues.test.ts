@@ -1,0 +1,28 @@
+import { describe, expect, it } from 'vitest';
+import { advise, Best, brakePoint, rideKey, timeAt, zonesOf } from '../src/app/cues';
+import { defaults } from '../src/physics/conditions';
+import { follow } from './follow';
+import { ROADS, sim } from './roads';
+const told = (r: ReturnType<typeof follow>) => advise({ samples: r.s.samples, asked: r.asked, line: r.s.line, zones: r.cues.zones, ds: r.s.road.ds, outcome: r.s.outcome, cause: r.s.cause });
+
+describe('cues for a player', () => {
+  it('move with the conditions: a wet road asks for less speed and a longer braking distance', () => {
+    for (const i of [0, 9, 15]) { const d = sim(i, false), w = sim(i, false, { water: 0.8, airT: 7, tyreT: 18 }), at = d.startIndex, slowest = (l: typeof d.line) => zonesOf(l, at, 1).filter((z) => z.at <= d.corner.end).sort((p, q) => p.v - q.v)[0], a = slowest(d.line), b = slowest(w.line); expect(b.v, ROADS[i].name).toBeLessThan(a.v); const far = (l: typeof d.line, z: typeof a) => z.at - brakePoint(l, z, 16, 1); expect(far(w.line, b), ROADS[i].name).toBeGreaterThan(far(d.line, a)); }
+  });
+  it('a faster bike has to brake sooner, a slower one later', () => { const s = sim(0, false), z = zonesOf(s.line, s.startIndex, 1)[0]; expect(brakePoint(s.line, z, z.v0, 1)).toBeCloseTo(z.from, 0); expect(brakePoint(s.line, z, z.v0 + 3, 1)).toBeLessThan(z.from - 5); expect(brakePoint(s.line, z, z.v0 - 6, 1)).toBeGreaterThan(z.from + 5); });
+});
+
+describe('what to change after a ride', () => {
+  it('names the metres the brakes came late', () => { let n = 0; for (const [i, late] of [[0, 18], [4, 18], [9, 16], [18, 18]] as const) { const r = follow(i, false, { late, delay: 0.05 }), m = told(r)[0].match(/^You braked (\d+) m late/); if (r.s.outcome === 'made it') continue; n++; expect(m, `${ROADS[i].name}: ${told(r).join(' ')}`).toBeTruthy(); expect(Math.abs(Number(m![1]) - late), told(r)[0]).toBeLessThan(4); } expect(n).toBeGreaterThan(1); }, 60000);
+  it('says so when nobody braked, and never claims braking that was not there', () => { const r = follow(0, false, { late: 1e9 }); expect(r.s.outcome).not.toBe('made it'); expect(told(r)[0]).toMatch(/^You did not brake/); });
+  it('says at most two things', () => { for (const i of [1, 13, 20]) { const t = told(follow(i, false)); expect(t.length).toBeGreaterThan(0); expect(t.length).toBeLessThan(3); } }, 60000);
+});
+
+describe('best times', () => {
+  const box = (max = 1e9) => { const m = new Map<string, string>(); return { m, getItem: (k: string) => m.get(k) ?? null, removeItem: (k: string) => void m.delete(k), setItem: (k: string, v: string) => { let n = v.length; for (const [q, x] of m) if (q !== k) n += x.length; if (n > max) throw new Error('full'); m.set(k, v); } }; };
+  const ride = (T: number) => Array.from({ length: Math.round(T * 60) }, (_, i) => ({ t: i / 60, s: i, pose: Float32Array.from({ length: 16 }, (_, k) => i + k) })) as any[];
+  it('keep the faster ride and give it back', () => { const b = new Best(box()); expect(b.offer('a', 12, ride(12))).toBe(true); expect(b.offer('a', 13, ride(13))).toBe(false); expect(b.time('a')).toBe(12); const k = b.ride('a')!; expect(k.length).toBeGreaterThan(200); expect(timeAt(k, 300)).toBeCloseTo(5, 1); expect(k[20].pose[3]).toBeCloseTo(k[20].s + 3, 3); });
+  it('drop old rides, not times, when the storage is full', () => { const s = box(60000), b = new Best(s); for (let i = 0; i < 6; i++) expect(b.offer('k' + i, 10, ride(10))).toBe(true); for (let i = 0; i < 6; i++) expect(b.time('k' + i)).toBe(10); expect(b.ride('k5')).not.toBeNull(); expect(b.ride('k0')).toBeNull(); });
+  it('survive storage that is missing or damaged', () => { expect(new Best(null).time('a')).toBeNull(); const s = box(); s.setItem('turn-sim.best', '{oops'); s.setItem('turn-sim.ride.a', '%%%'); const b = new Best(s); expect(b.time('a')).toBeNull(); expect(b.ride('a')).toBeNull(); });
+  it('are kept apart by direction, help and anything that changes the ride, but not by the light', () => { const c = defaults(), k = rideKey('p', false, 'assist', c); expect(rideKey('p', false, 'assist', { ...c, hour: 20, fog: 0.4, month: 1 })).toBe(k); for (const o of [{ water: 1 }, { luggage: 20 }, { tyreT: 20 }]) expect(rideKey('p', false, 'assist', { ...c, ...o })).not.toBe(k); expect(rideKey('p', true, 'assist', c)).not.toBe(k); expect(rideKey('p', false, 'raw', c)).not.toBe(k); });
+});
