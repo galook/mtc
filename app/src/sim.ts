@@ -100,11 +100,11 @@ export class Simulation {
       if (b.scrape > 700 && b.scrapeKind !== 'peg') this.fired += h; else this.fired = Math.max(0, this.fired - h * 0.2);
       const off = Math.abs(this.auto.near.dist) > 0 ? !(f.onRoad || r.onRoad) : false; if (off) this.offT += h;
       const thrown = this.slipR > 0.02 && this.slideSide && lean * this.slideSide < -0.35 && Math.abs(b.leanRate) > 2.5;
-      const struck = b.speed > 4 ? this.barrier?.hits.find((q) => q.force > 1500) : undefined;
+      const struck = b.speed > 4 && a < 0.85 ? /* further over it is falling already, and what it touches is not to blame */ this.barrier?.hits.find((q) => q.force > 1500) : undefined;
       if (a > 1.13 || b.R[8] < 0.3 || thrown || struck) {
         this.down = true; b.riderOn = false; this.crashAt = this.time;
         const wetTxt = this.c.water > 0.1 ? ' on the wet surface' : '';
-        if (struck && a < 0.85) { /* further over it was falling already, and the obstacle is not to blame */ this.outcome = 'ran off the road'; this.cause = `Hit a ${struck.what} at ${(b.speed * 3.6).toFixed(0)} km/h.`; }
+        if (struck) { this.outcome = 'ran off the road'; this.cause = `Hit a ${struck.what} at ${(b.speed * 3.6).toFixed(0)} km/h.`; }
         else if (thrown) { this.outcome = 'high-side'; this.cause = 'The rear slid, then gripped again and threw the bike upright.'; }
         else if (this.offT > 0.15) { this.outcome = 'ran off the road'; this.cause = `Left the asphalt at ${(b.speed * 3.6).toFixed(0)} km/h and lost it on the verge.`; }
         else if (this.fired > 0.04 && this.slipF < 0.15 && this.slipR < 0.15) { this.outcome = 'grounded a hard part and fell'; this.cause = 'A cylinder touched down and lifted the tyres off the road.'; }

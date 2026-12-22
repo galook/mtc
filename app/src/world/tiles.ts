@@ -8,7 +8,7 @@ import type { Frame, Osm, OsmArea, OsmWay } from './geo';
  */
 const Z = 14, E = 4096;
 export type TileGet = (x: number, y: number) => Promise<Uint8Array | null>;
-const web: TileGet = async (x, y) => { for (let a = 0; a < 2; a++) try { const r = await fetch(`/geo/tile/vec/${Z}/${x}/${y}`); if (r.status === 404 || r.status === 204) return null; if (r.ok) return new Uint8Array(await r.arrayBuffer()); } catch { /* once more */ } throw new Error('The map did not load here. Try again in a moment.'); };
+const web: TileGet = async (x, y) => { for (let a = 0; a < 3; a++) try { if (a) await new Promise((f) => setTimeout(f, a * 700)); const r = await fetch(`/geo/tile/vec/${Z}/${x}/${y}`); if (r.status === 404 || r.status === 204) return null; if (r.ok) return new Uint8Array(await r.arrayBuffer()); } catch { /* once more */ } throw new Error('The map did not load here. Try again in a moment.'); };
 const CLASS: Record<string, string> = { minor: 'residential', busway: 'service', motorway: 'motorway', trunk: 'trunk', primary: 'primary', secondary: 'secondary', tertiary: 'tertiary', service: 'service', track: 'track', raceway: 'raceway' };
 
 type P = [number, number];
@@ -47,7 +47,13 @@ export async function loadTiles(f: Frame, half: number, get: TileGet = web, scen
   const T = (await Promise.all(jobs)).filter(Boolean) as Tile[], near = (l: P[], m = 0) => { let x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18; for (const [x, y] of l) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } return x1 > a[0] - m && x0 < b[0] + m && y1 > a[1] - m && y0 < b[1] + m; };
   const roads = T.flatMap((t) => t.roads).filter((r) => near(r.pts)), local = (p: P): P => f.fromPx(p[0], p[1], Z, E);
   const ways = join(roads, T.flatMap((t) => t.names).filter((n) => near(n.pts, 50)), local);
-  const areas: OsmArea[] = []; if (scenery) for (const t of T) for (const q of t.areas) { if (!near(q.rings[0])) continue; let cur: OsmArea | null = null, first = 0; for (const r of q.rings) { let s = 0; for (let i = 0, j = r.length - 1; i < r.length; j = i++) s += (r[j][0] - r[i][0]) * (r[i][1] + r[j][1]); const m = r.map(local); if (m.length && (m[0][0] !== m[m.length - 1][0] || m[0][1] !== m[m.length - 1][1])) m.push(m[0]); first ||= Math.sign(s); if (!cur || Math.sign(s) === first) { cur = { tags: q.tags, outer: [m], inner: [] }; areas.push(cur); } else cur.inner.push(m); } }
+  // one feature can hold thousands of separate outlines, so each outline is checked and kept by itself
+  const areas: OsmArea[] = []; if (scenery) for (const t of T) for (const q of t.areas) {
+    let cur: OsmArea | null = null, first = 0; for (const r of q.rings) {
+      let s = 0; for (let i = 0, j = r.length - 1; i < r.length; j = i++) s += (r[j][0] - r[i][0]) * (r[i][1] + r[j][1]); first ||= Math.sign(s); const outer = Math.sign(s) === first; if (outer) cur = null; if (r.length < 3 || (outer ? !near(r) : !cur)) continue;
+      const m = r.map(local); if (m[0][0] !== m[m.length - 1][0] || m[0][1] !== m[m.length - 1][1]) m.push(m[0]); if (outer) areas.push((cur = { tags: q.tags, outer: [m], inner: [] })); else cur!.inner.push(m);
+    }
+  }
   return { ways, areas, trees: [] };
 }
 

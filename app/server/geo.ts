@@ -22,9 +22,13 @@ export const TILES: Record<string, Tile> = {
 };
 const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
 
-/** Map tiles are published under a dated address that changes every week or so. */
+/** Map tiles are published under a dated address that changes every week or so. The last one is kept on disk, so places seen before open without a connection too. */
 let vec: { at: number; url: Promise<string> } | null = null;
-const vecUrl = (get: (u: string) => Promise<{ body: Buffer }>) => { if (!vec || Date.now() - vec.at > 6 * 3600e3) { const url = get('https://tiles.openfreemap.org/planet').then((r) => String(JSON.parse(r.body.toString()).tiles[0])); url.catch(() => { vec = null; }); vec = { at: Date.now(), url }; } return vec.url; };
+const vecUrl = (get: (u: string) => Promise<{ body: Buffer }>, file: string) => {
+  if (!vec || Date.now() - vec.at > 6 * 3600e3) {
+    const url = get('https://tiles.openfreemap.org/planet').then(async (r) => { const u = String(JSON.parse(r.body.toString()).tiles[0]); await writeFile(file, u).catch(() => {}); return u; }).catch(async (e) => { vec = null; try { return await readFile(file, 'utf8'); } catch { throw e; } }); vec = { at: Date.now(), url }; url.catch(() => { vec = null; });
+  } return vec.url;
+};
 
 export function geo(cacheDir = join(process.cwd(), '.cache')): Plugin {
   const inflight = new Map<string, Promise<{ body: Buffer; type: string; status: number }>>();
@@ -59,7 +63,7 @@ export function geo(cacheDir = join(process.cwd(), '.cache')): Plugin {
     const send = (r: { body: Buffer; type: string; status: number }) => { res.statusCode = r.status; res.setHeader('Content-Type', r.type); res.setHeader('Cache-Control', 'public, max-age=604800'); res.end(r.body); };
     try {
       const m = /^\/geo\/tile\/(\w+)\/(\d+)\/(\d+)\/(\d+)$/.exec(u.pathname);
-      if (m?.[1] === 'vec') { if (+m[2] !== 14) { res.statusCode = 400; return res.end('bad zoom'); } const url = (await vecUrl((u) => get(u, 8000))).replace('{z}', m[2]).replace('{x}', m[3]).replace('{y}', m[4]); return send(await cached(url, () => get(url, 12000))); }
+      if (m?.[1] === 'vec') { if (+m[2] !== 14) { res.statusCode = 400; return res.end('bad zoom'); } const url = (await vecUrl((u) => get(u, 8000), join(cacheDir, 'vec-address.txt'))).replace('{z}', m[2]).replace('{x}', m[3]).replace('{y}', m[4]); return send(await cached(url, () => get(url, 12000))); }
       if (m && TILES[m[1]]) { const url = TILES[m[1]](m[2], m[3], m[4]); return send(await cached(url, () => get(url, 15000))); }
       if (u.pathname === '/geo/osm') { const b = (u.searchParams.get('bbox') ?? '').split(',').map(Number); if (b.length !== 4 || b.some((v) => !Number.isFinite(v)) || b[2] - b[0] > 0.05 || b[3] - b[1] > 0.08) { res.statusCode = 400; return res.end('bad bbox'); } const k = b.map((v) => v.toFixed(5)); return send(await cached(`osm3:${k}`, () => osm(+k[0], +k[1], +k[2], +k[3]))); }
       if (u.pathname === '/geo/search') { const q = (u.searchParams.get('q') ?? '').slice(0, 120); return send(await cached(`q:${q}`, () => get(`https://photon.komoot.io/api/?limit=6&q=${encodeURIComponent(q)}`, 8000))); }

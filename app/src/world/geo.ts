@@ -15,7 +15,7 @@ const merc = (lat: number, lon: number): [number, number] => [(lon * Math.PI * R
 async function pool<T>(jobs: (() => Promise<T>)[], n = 24): Promise<T[]> { const out: T[] = []; let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < jobs.length) { const k = i++; out[k] = await jobs[k](); } })); return out; }
 
 async function bitmap(src: string, z: number, x: number, y: number): Promise<ImageBitmap | null> {
-  for (let a = 0; a < 2; a++) { try { const r = await fetch(`/geo/tile/${src}/${z}/${x}/${y}`); if (r.status === 404) return null; if (!r.ok) continue; const b = await r.blob(); if (!b.type.startsWith('image')) return null; return await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); } catch { /* retry once */ } }
+  for (let a = 0; a < 3; a++) { if (a) await new Promise((f) => setTimeout(f, a * 600)); try { const r = await fetch(`/geo/tile/${src}/${z}/${x}/${y}`); if (r.status === 404) return null; if (!r.ok) continue; const b = await r.blob(); if (!b.type.startsWith('image')) return null; return await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); } catch { /* retry once */ } }
   return null;
 }
 
@@ -67,7 +67,8 @@ export async function ortho(f: Frame, src: string, max: number, half: number, ta
   const a = f.px(-half, half, z, 256), b = f.px(half, -half, z, 256), w = Math.round(b[0] - a[0]), size = Math.min(limit, w), k = size / (b[0] - a[0]), canvas = new OffscreenCanvas(size, size), g = canvas.getContext('2d', { willReadFrequently: true })!; g.fillStyle = '#6b6f58'; g.fillRect(0, 0, size, size); g.imageSmoothingQuality = 'high';
   const jobs: (() => Promise<void>)[] = [];
   for (let x = Math.floor(a[0] / 256); x <= Math.floor(b[0] / 256); x++) for (let y = Math.floor(a[1] / 256); y <= Math.floor(b[1] / 256); y++) jobs.push(async () => { const bm = await bitmap(src, z, x, y); if (bm) { g.drawImage(bm, (x * 256 - a[0]) * k, (y * 256 - a[1]) * k, 256 * k + 0.6, 256 * k + 0.6); bm.close(); } });
-  await pool(jobs); return { canvas, half, res: (2 * half) / size };
+  // a slow photo service must not hold up the ride: after a while go on with what has arrived
+  await Promise.race([pool(jobs), new Promise((f) => setTimeout(f, 25000))]); return { canvas, half, res: (2 * half) / size };
 }
 
 export interface OsmWay { id: number; tags: Record<string, string>; pts: [number, number][]; nodes: number[] }

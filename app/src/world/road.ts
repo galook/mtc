@@ -1,7 +1,7 @@
 /** Road centreline sampled at a fixed step, shared by the physics and the renderer. Local metres: x east, y north, z up. */
 export interface RoadPath {
   /** 0..1: how far the road runs over a bridge, where the survey shows the ground below and not the road */ span?: Float64Array;
-  n: number; ds: number;
+  n: number; ds: number; /** All lanes run the same way, as on a roundabout */ oneway?: boolean;
   x: Float64Array; y: Float64Array; z: Float64Array;
   hdg: Float64Array;       // unwrapped heading [rad]
   k: Float64Array;         // curvature, positive to the left [1/m]
@@ -119,7 +119,7 @@ export function nearest(p: { x: Float64Array; y: Float64Array; n: number }, x: n
 }
 
 /** Coarse terrain can make a street climb like a wall. Nothing people drive on is steeper than this for long. */
-function level(z: Float64Array, ds: number, max = 0.2): Float64Array { const n = z.length, up = Float64Array.from(z), dn = Float64Array.from(z), d = max * ds; for (let i = 1; i < n; i++) { up[i] = Math.min(up[i], up[i - 1] + d); dn[i] = Math.max(dn[i], dn[i - 1] - d); } for (let i = n - 2; i >= 0; i--) { up[i] = Math.min(up[i], up[i + 1] + d); dn[i] = Math.max(dn[i], dn[i + 1] - d); } let far = 0; for (let i = 0; i < n; i++) far = Math.max(far, up[i] - z[i], z[i] - up[i]); return far < 0.02 ? z : movingAverage(up.map((v, i) => (v + dn[i]) / 2), Math.max(1, Math.round(6 / ds))); }
+export function level(z: Float64Array, ds: number, max = 0.2): Float64Array { const n = z.length, tol = max * 0.1, up = Float64Array.from(z), dn = Float64Array.from(z), d = max * ds; for (let i = 1; i < n; i++) { up[i] = Math.min(up[i], up[i - 1] + d); dn[i] = Math.max(dn[i], dn[i - 1] - d); } for (let i = n - 2; i >= 0; i--) { up[i] = Math.min(up[i], up[i + 1] + d); dn[i] = Math.max(dn[i], dn[i + 1] - d); } let far = 0; for (let i = 0; i < n; i++) far = Math.max(far, up[i] - z[i], z[i] - up[i]); return far < tol ? z : movingAverage(up.map((v, i) => (v + dn[i]) / 2), Math.max(1, Math.round(6 / ds))); }
 
 /** Terrain surveys show the ground under a bridge or over a tunnel. Where the profile gets steeper than any road, carry the road straight across. */
 export function spanGaps(z: Float64Array, ds: number, steep = 0.17): Float64Array {
@@ -133,11 +133,18 @@ export function spanGaps(z: Float64Array, ds: number, steep = 0.17): Float64Arra
 }
 
 /** The sharpest bend near an index, with its extent and a radius estimate. */
+/** Where a stretch that bends one way all along, from sample i to e, falls into separate turns with an easier part between them. */
+export function cutBends(ks: Float64Array, i: number, e: number): number[] {
+  const cuts = [i]; let hi = 0, lo = 1e9, at = i;
+  for (let j = i; j < e; j++) { const v = Math.abs(ks[j]); if (v > hi) { hi = v; if (at === cuts[cuts.length - 1]) lo = v; } if (v < lo) { lo = v; at = j; } if (hi > 0.012 && lo < hi * 0.3 && v > Math.max(lo * 3, 0.012) && at > cuts[cuts.length - 1]) { cuts.push(at); hi = v; lo = v; at = cuts[cuts.length - 1]; } }
+  cuts.push(e); return cuts;
+}
 export function findCorner(p: RoadPath, at: number, reach = 70): { apex: number; start: number; end: number; radius: number; angle: number; left: boolean } {
   const ks = movingAverage(p.k, 4); let a = at, best = 0;
   for (let i = Math.max(5, at - reach); i < Math.min(p.n - 5, at + reach); i++) { const s = Math.abs(ks[i]) * (1 - 0.4 * (Math.abs(i - at) / reach)); if (s > best) { best = s; a = i; } }
-  const sg = Math.sign(ks[a]) || 1, lim = Math.max(0.004, Math.abs(ks[a]) * 0.22); let s = a, e = a;
-  while (s > 1 && ks[s] * sg > lim) s--; while (e < p.n - 2 && ks[e] * sg > lim) e++;
+  const sg = Math.sign(ks[a]) || 1, lim = Math.max(0.004, Math.abs(ks[a]) * 0.22); let s = a, e = a, lo = a, hi = a;
+  while (lo > 1 && ks[lo - 1] * sg > 0.0025) lo--; while (hi < p.n - 2 && ks[hi] * sg > 0.0025) hi++; const cuts = cutBends(ks, lo, hi), first = Math.max(1, cuts.filter((c) => c <= a).pop() ?? 1), last = Math.min(p.n - 2, cuts.find((c) => c > a) ?? p.n - 2), one = cuts.length < 3;
+  while (s > (one ? 1 : first) && ks[s] * sg > lim) s--; while (e < (one ? p.n - 2 : last) && ks[e] * sg > lim) e++;
   let kmax = 0; for (let i = s; i <= e; i++) kmax = Math.max(kmax, Math.abs(ks[i]));
   const mid = Array.from({ length: e - s + 1 }, (_, i) => Math.abs(ks[s + i])).sort((x, y) => y - x), core = mid.slice(0, Math.max(1, Math.round(mid.length * 0.5)));
   return { apex: Math.round((s + e) / 2), start: s, end: e, radius: core.length / core.reduce((x, y) => x + y, 0), angle: Math.abs(p.hdg[e] - p.hdg[s]), left: sg > 0 };

@@ -1,5 +1,5 @@
 import type { OsmWay } from './geo';
-import { ease, headingsAndCurvature, movingAverage, resample, smooth } from './road';
+import { cutBends, ease, headingsAndCurvature, movingAverage, resample, smooth } from './road';
 
 /**
  * Finds the turn someone means when they point at a map: a bend in a road, a corner from one road
@@ -74,16 +74,19 @@ export interface Bend { s: number; e: number; apex: number; radius: number; angl
 export function bendsOf(x: Float64Array, y: Float64Array, px: number, py: number): Bend[] {
   const n = x.length, { hdg, k } = headingsAndCurvature(x, y), ks = movingAverage(k, 4), out: Bend[] = [];
   for (let i = 2; i < n - 2; ) {
-    if (Math.abs(ks[i]) < 0.0025) { i++; continue; } const sg = Math.sign(ks[i]); let e = i, pk = 0; while (e < n - 2 && ks[e] * sg > 0.0025) { pk = Math.max(pk, Math.abs(ks[e])); e++; }
+    if (Math.abs(ks[i]) < 0.0025) { i++; continue; } const sg = Math.sign(ks[i]); let e = i; while (e < n - 2 && ks[e] * sg > 0.0025) e++;
     // two bends the same way with an easier stretch between them are two turns
-    const cuts = [i]; let lo = pk, loAt = i, hi = 0; for (let j = i; j < e; j++) { const v = Math.abs(ks[j]); if (v > hi) { hi = v; if (loAt === cuts[cuts.length - 1]) lo = v; } if (v < lo) { lo = v; loAt = j; } if (hi > 0.012 && lo < hi * 0.3 && v > Math.max(lo * 3, 0.012) && loAt > cuts[cuts.length - 1]) { cuts.push(loAt); hi = v; lo = v; loAt = cuts[cuts.length - 1]; } } cuts.push(e);
+    const cuts = cutBends(ks, i, e);
     for (let c = 1; c < cuts.length; c++) { let s = cuts[c - 1], t = cuts[c], m = 0; for (let j = s; j < t; j++) m = Math.max(m, Math.abs(ks[j])); while (s < t && Math.abs(ks[s]) < m * 0.2) s++; while (t > s && Math.abs(ks[t]) < m * 0.2) t--; const angle = Math.abs(hdg[t] - hdg[s]); if (angle < 0.2 || m < 1 / 500) continue; const v = Array.from(ks.slice(s, t + 1), Math.abs).sort((p, q) => q - p).slice(0, Math.max(1, (t - s + 1) >> 1)); let d = 1e9; for (let j = s; j <= t; j++) d = Math.min(d, Math.hypot(x[j] - px, y[j] - py)); out.push({ s, e: t, apex: (s + t) >> 1, radius: v.length / v.reduce((p, q) => p + q, 0), angle, left: sg > 0, d }); }
     i = e + 1;
   }
   return out;
 }
 
+/** Headings before and after a turn. `to` counts on from `from`, so its sign tells which way the turn goes, also for nearly full circles. */
 export interface Hint { from: number; to: number }
+/** Same headings, but turning the opposite way to get there. */
+export const otherWay = (h: Hint, left: boolean) => Math.abs(h.to - h.from) > 1.5 && h.to > h.from !== left;
 /**
  * The turn nearest to (x, y), looking no further than `reach` metres. `hint` names the headings of a turn picked
  * before, so that the same one is found again in more detailed data. `side` is the side people drive on.
@@ -97,9 +100,9 @@ export function pickTurn(all: OsmWay[], x: number, y: number, reach: number, o: 
     // ride it the legal way round, or the way that was picked
     let k = 0, bd = 1e9; path.nodes.forEach((q, i) => { const p = N.pos.get(q)!, d = Math.hypot(p[0] - c.x[m], p[1] - c.y[m]); if (d < bd) { bd = d; k = i; } }); const law = legal(N, path, k) + legal(N, path, k - 1);
     if (o.hint) flip = Math.cos(from + Math.PI - o.hint.to) + Math.cos(to + Math.PI - o.hint.from) > Math.cos(from - o.hint.from) + Math.cos(to - o.hint.to); else flip = law < 0; if (flip) { [from, to] = [to + Math.PI, from + Math.PI]; left = !left; path = turnBack(path); }
-    const h = o.hint ? (Math.abs(wrap(from - o.hint.from)) + Math.abs(wrap(to - o.hint.to))) * 25 : 0, dist = b ? b.d : Math.hypot(c.x[m] - x, c.y[m] - y), score = dist + extra + h; if (score >= bs) return;
+    const h = o.hint ? (Math.abs(wrap(from - o.hint.from)) + Math.abs(wrap(to - o.hint.to))) * 25 + (otherWay(o.hint, left) ? 40 : 0) : 0, dist = b ? b.d : Math.hypot(c.x[m] - x, c.y[m] - y), score = dist + extra + h; if (score >= bs) return;
     const s0 = Math.max(0, (b ? b.s : m) - 22), s1 = Math.min(n - 1, (b ? b.e : m) + 22), show = Array.from({ length: s1 - s0 + 1 }, (_, i): P => [c.x[s0 + i], c.y[s0 + i]]); if (flip) show.reverse();
-    bs = score; const K = flip ? path.nodes.length - 1 - k : k, nm = (i: number) => { const q = path.ws[Math.max(0, Math.min(path.ws.length - 1, i))].tags; return q.name ?? q.ref ?? ''; }, w = path.ws[Math.max(0, Math.min(path.ws.length - 1, flip ? path.nodes.length - 1 - k : k))]; best = { pts: path.pts, bridge: path.br, way: w, names: [nm(K - 1), nm(K)], kind, at: [c.x[m], c.y[m]], radius: b?.radius ?? 9999, angle: b?.angle ?? 0, left, from: wrap(from), to: wrap(to), dist, show };
+    bs = score; const K = flip ? path.nodes.length - 1 - k : k, nm = (i: number) => { const q = path.ws[Math.max(0, Math.min(path.ws.length - 1, i))].tags; return q.name ?? q.ref ?? ''; }, w = path.ws[Math.max(0, Math.min(path.ws.length - 1, flip ? path.nodes.length - 1 - k : k))]; best = { pts: path.pts, bridge: path.br, way: w, names: [nm(K - 1), nm(K)], kind, at: [c.x[m], c.y[m]], radius: b?.radius ?? 9999, angle: b?.angle ?? 0, left, from: wrap(from), to: wrap(from) + to - from, dist, show };
   };
   // 1. the roads that pass here, each followed both ways
   const done = new Set<string>(), key = (a: number, b: number) => (a < b ? `${a}/${b}` : `${b}/${a}`), natural = new Set<string>(); let straight: (() => void) | null = null, roads = 0;
@@ -125,14 +128,15 @@ export function pickTurn(all: OsmWay[], x: number, y: number, reach: number, o: 
 
   /** In at one arm, past the pointer, out at another. */
   function roundabout(ring: number[]) {
-    const m = ring.length, p0 = N.pos.get(ring[0])!; void p0; let area = 0; for (let i = 0; i < m; i++) { const a = N.pos.get(ring[i])!, b = N.pos.get(ring[(i + 1) % m])!; area += a[0] * b[1] - b[0] * a[1]; }
+    const m = ring.length; let area = 0; for (let i = 0; i < m; i++) { const a = N.pos.get(ring[i])!, b = N.pos.get(ring[(i + 1) % m])!; area += a[0] * b[1] - b[0] * a[1]; }
     const way = N.adj.get(ring[0])!.find((a) => a.to === ring[1])!, ow = oneway(way.w) * way.dir, ccw = area > 0; if (ow ? ow < 0 : ccw !== ((o.side ?? 'right') === 'right')) ring = [ring[0], ...ring.slice(1).reverse()];
     const inR = new Set(ring), S = [0]; for (let i = 0; i < m; i++) S.push(S[i] + N.len(ring[i], ring[(i + 1) % m])); const L = S[m]; let at = 0, bd = 1e9; for (let i = 0; i < m; i++) { const a = N.pos.get(ring[i])!, b = N.pos.get(ring[(i + 1) % m])!, ex = b[0] - a[0], ey = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * ex + (y - a[1]) * ey) / (ex * ex + ey * ey || 1))), d = Math.hypot(a[0] + ex * t - x, a[1] + ey * t - y); if (d < bd) { bd = d; at = S[i] + (S[i + 1] - S[i]) * t; } }
-    const arms: { i: number; a: Arm }[] = []; ring.forEach((n, i) => { for (const a of N.adj.get(n)!) if (!inR.has(a.to)) arms.push({ i, a }); }); let pick: { u: (typeof arms)[0]; v: (typeof arms)[0] } | null = null, ps = 1e9;
-    for (const u of arms) for (const v of arms) { if (u === v || (oneway(u.a.w) && oneway(u.a.w) * u.a.dir > 0) || (oneway(v.a.w) && oneway(v.a.w) * v.a.dir < 0)) continue; const arc = (((S[v.i] - S[u.i]) % L) + L) % L || (u.i === v.i ? 0 : L), pos = (((at - S[u.i]) % L) + L) % L; if (pos > arc || arc < L * 0.14) continue; const c = Math.abs(arc / L - 0.45) * 60 + (minor(u.a.w) ? 15 : 0) + (minor(v.a.w) ? 15 : 0) + (pos < 3 || arc - pos < 3 ? 6 : 0); if (c < ps) { ps = c; pick = { u, v }; } }
-    if (!pick) return; const { u, v } = pick, arc: number[] = []; for (let i = u.i; ; i = (i + 1) % m) { arc.push(ring[i]); if (i === v.i) break; }
+    const arms: { i: number; a: Arm }[] = []; ring.forEach((n, i) => { for (const a of N.adj.get(n)!) if (!inR.has(a.to)) arms.push({ i, a }); }); const picks: { u: (typeof arms)[0]; v: (typeof arms)[0]; c: number }[] = [];
+    for (const u of arms) for (const v of arms) { if (u === v || (oneway(u.a.w) && oneway(u.a.w) * u.a.dir > 0) || (oneway(v.a.w) && oneway(v.a.w) * v.a.dir < 0)) continue; const arc = (((S[v.i] - S[u.i]) % L) + L) % L || (u.i === v.i ? 0 : L), pos = (((at - S[u.i]) % L) + L) % L; if ((pos > arc && !o.hint) || arc < L * 0.14) continue; const c = Math.abs(arc / L - 0.45) * 60 + (minor(u.a.w) ? 15 : 0) + (minor(v.a.w) ? 15 : 0) + (pos < 3 || arc - pos < 3 ? 6 : 0); picks.push({ u, v, c }); }
+    // the most natural way through, or when the headings are known, the one that fits them
+    for (const { u, v } of picks.sort((p, q) => p.c - q.c).slice(0, o.hint ? 20 : 1)) { const arc: number[] = []; for (let i = u.i; ; i = (i + 1) % m) { arc.push(ring[i]); if (i === v.i) break; }
     const wa = N.walk(arc[0], u.a.to, u.a.w, LEN, inR), wb = N.walk(arc[arc.length - 1], v.a.to, v.a.w, LEN, new Set([...inR, ...wa.nodes])), mid = arc.slice(1).map((n, i) => N.adj.get(arc[i])!.find((q) => q.to === n)!.w);
-    const p = chain(N, { nodes: wa.nodes, ws: wa.ws }, [u.a.w], { nodes: [...arc, ...wb.nodes], ws: [...mid, v.a.w, ...wb.ws] }), r = rounded(p), c = centreLine(window(r.pts, x, y, 150)); const b = bendsOf(c.x, c.y, x, y).sort((p, q) => p.d - q.d)[0]; if (b && b.d <= reach + 4) offer(r, 'roundabout', b, c, 0);
+    const p = chain(N, { nodes: wa.nodes, ws: wa.ws }, [u.a.w], { nodes: [...arc, ...wb.nodes], ws: [...mid, v.a.w, ...wb.ws] }), r = rounded(p), c = centreLine(window(r.pts, x, y, 150)); for (const b of bendsOf(c.x, c.y, x, y).sort((p, q) => p.d - q.d).slice(0, o.hint ? 4 : 1)) if (b.d <= reach + 4) offer(r, 'roundabout', b, c, 0); }
   }
 }
 const dist2 = (p: P, x: number, y: number) => (p[0] - x) ** 2 + (p[1] - y) ** 2;
@@ -144,12 +148,24 @@ function window(pts: P[], x: number, y: number, half: number): P[] {
 }
 
 /** The part of a turn's road inside a square around `mid`, as an even centre line with room to roll up to the turn and away from it. */
-export function roadLine(t: Pick<Turn, 'pts' | 'bridge' | 'at'>, half: number, mid: P = [0, 0]): { x: Float64Array; y: Float64Array; pts: P[]; br: boolean[] } {
+export function roadLine(t: Pick<Turn, 'pts' | 'bridge' | 'at' | 'radius' | 'angle'>, half: number, mid: P = [0, 0]): { x: Float64Array; y: Float64Array; pts: P[]; br: boolean[] } {
   const d: P[] = [], b: boolean[] = []; t.pts.forEach((p, i) => { if (i) { const q = t.pts[i - 1], n = Math.ceil(Math.hypot(p[0] - q[0], p[1] - q[1]) / 6); for (let k = 1; k < n; k++) { d.push([q[0] + ((p[0] - q[0]) * k) / n, q[1] + ((p[1] - q[1]) * k) / n]); b.push(t.bridge[i - 1] && t.bridge[i]); } } d.push(p); b.push(t.bridge[i]); });
   let c = 0, bd = 1e18; d.forEach((p, i) => { const e = dist2(p, t.at[0], t.at[1]); if (e < bd) { bd = e; c = i; } }); let s = c, e = c; const ok = (p: P) => Math.abs(p[0] - mid[0]) < half && Math.abs(p[1] - mid[1]) < half; while (s > 0 && ok(d[s - 1])) s--; while (e < d.length - 1 && ok(d[e + 1])) e++;
   const pts = d.slice(s, e + 1), br = b.slice(s, e + 1);
   // dead ends and short streets: carry the road straight on, so there is space to set off and to stop
-  const tail = (need: number, front: boolean) => { let L = 0; const q = front ? pts : [...pts].reverse(), m = q.findIndex((p) => dist2(p, t.at[0], t.at[1]) < 36 * 36); for (let i = 1; i <= Math.max(1, m); i++) L += Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]); const more = need - (m <= 0 ? 0 : L); if (more <= 0 || q.length < 2) return; const k = Math.min(q.length - 1, 2), h = Math.atan2(q[0][1] - q[k][1], q[0][0] - q[k][0]), o: P[] = []; for (let u = 6; u < more + 6; u += 6) o.push([q[0][0] + Math.cos(h) * u, q[0][1] + Math.sin(h) * u]); if (front) { pts.unshift(...o.reverse()); br.unshift(...o.map(() => false)); } else { pts.push(...o); br.push(...o.map(() => false)); } };
+  const trim = (front: boolean) => { // a loop just before the turn, with nothing before it, leaves nowhere to set off from
+    const q = front ? pts : [...pts].reverse(), m = q.findIndex((p) => dist2(p, t.at[0], t.at[1]) < 400); if (m < 4) return; let L = 0; for (let i = 1; i <= m; i++) L += Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]); if (L > 75) return;
+    const h = (i: number) => Math.atan2(q[i][1] - q[i - 1][1], q[i][0] - q[i - 1][0]); for (let i = m - 1; i > 1; i--) { let l = 0, a = 0; for (let j = i; j > 1 && l < 22; j--) { l += Math.hypot(q[j][0] - q[j - 1][0], q[j][1] - q[j - 1][1]); a += wrap(h(j) - h(j - 1)); } if (Math.abs(a) > 1.9) { if (front) { pts.splice(0, i - 1); br.splice(0, i - 1); } else { pts.length -= i - 1; br.length -= i - 1; } return; } } };
+  const apart = () => { // the way in or out must not run across the rest of the road; the turn itself may, on a spiral ramp
+    const A = [0]; for (let i = 1; i < pts.length; i++) A.push(A[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); let m = 0, bd = 1e18; pts.forEach((p, i) => { const e = dist2(p, t.at[0], t.at[1]); if (e < bd) { bd = e; m = i; } });
+    const own = Math.min(90, (t.radius < 900 ? t.radius * t.angle : 0) / 2 + 18), side = (a: P, b: P, c: P) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]), hits = (i: number, j: number) => { const a = pts[i], b = pts[i + 1], c = pts[j], e = pts[j + 1]; return side(a, b, c) * side(a, b, e) < 0 && side(c, e, a) * side(c, e, b) < 0; };
+    let lo = 0, hi = pts.length - 1; for (let i = m; i >= 0 && !lo; i--) if (A[m] - A[i] > own) for (let j = i + 2; j < pts.length - 1; j++) if (hits(i, j)) { lo = i + 1; while (lo < m && A[lo] - A[i] < 10) lo++; break; }
+    for (let j = m; j < pts.length - 1 && hi === pts.length - 1; j++) if (A[j] - A[m] > own) for (let i = lo; i < j - 1; i++) if (hits(i, j)) { hi = j; while (hi > m && A[j + 1] - A[hi] < 10) hi--; break; }
+    if (lo || hi < pts.length - 1) { const P2 = pts.slice(lo, hi + 1), B2 = br.slice(lo, hi + 1); pts.splice(0, pts.length, ...P2); br.splice(0, br.length, ...B2); } };
+  apart(); trim(true); trim(false);
+  const tail = (need: number, front: boolean) => { let L = 0; const q = front ? pts : [...pts].reverse(), m = q.findIndex((p) => dist2(p, t.at[0], t.at[1]) < 36 * 36); for (let i = 1; i <= Math.max(1, m); i++) L += Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]); const have = m <= 0 ? 0 : L; let more = need - have; if (q.length < 2) return; // a street that begins inside a curve gives no straight to set off from
+    if (have < 70 && q.length > 3) { const h0 = Math.atan2(q[1][1] - q[0][1], q[1][0] - q[0][0]); let l = 0, far = 0; for (let i = 1; i < q.length && l < 18; i++) { l += Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]); far = Math.max(far, Math.abs(wrap(Math.atan2(q[i][1] - q[i - 1][1], q[i][0] - q[i - 1][0]) - h0))); } if (far > 0.2) more = Math.max(more, 18); }
+    if (more <= 0) return; const k = Math.min(q.length - 1, 2), h = Math.atan2(q[0][1] - q[k][1], q[0][0] - q[k][0]), o: P[] = []; for (let u = 6; u < more + 6; u += 6) o.push([q[0][0] + Math.cos(h) * u, q[0][1] + Math.sin(h) * u]); if (front) { pts.unshift(...o.reverse()); br.unshift(...o.map(() => false)); } else { pts.push(...o); br.push(...o.map(() => false)); } };
   tail(34, true); tail(28, false); const { x, y } = resample(pts.map((p) => p[0]), pts.map((p) => p[1]), 1); return { x: smooth(x, 350), y: smooth(y, 350), pts, br };
 }
 

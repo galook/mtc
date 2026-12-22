@@ -10,7 +10,7 @@ export interface Line { n: number; x: Float64Array; y: Float64Array; hdg: Float6
 export function planLine(road: RoadPath, c: Conditions, corner: { start: number; end: number }): Line {
   const n = road.n, side = c.traffic === 'right' ? -1 : 1;
   const a = movingAverage(movingAverage(road.k, 7), 5), b = movingAverage(movingAverage(road.k, 26), 16), off = new Float64Array(n);
-  for (let i = 0; i < n; i++) { const h = road.hw[i], two = h > 2.3, lane = two ? h / 2 : 0, room = Math.max(0, (two ? h / 2 : h) - 0.75); off[i] = side * lane + clamp((a[i] - b[i]) * 34, -1, 1) * room * 0.85; }
+  for (let i = 0; i < n; i++) { const h = road.hw[i], two = h > 2.3 && !road.oneway, lane = two ? h / 2 : 0, room = Math.min(2, Math.max(0, (two ? h / 2 : h) - 0.75)); off[i] = side * lane + clamp((a[i] - b[i]) * 34, -1, 1) * room * 0.85; }
   // On the tightest hairpins the inside lane is tighter than a bike can comfortably turn, so riders run wide.
   const RMIN = 6.3; for (let i = 0; i < n; i++) { let m = 0; for (let j = Math.max(0, i - 7); j <= Math.min(n - 1, i + 7); j++) if (Math.abs(road.k[j]) > Math.abs(m)) m = road.k[j]; const sg = Math.sign(m), r = 1 / Math.max(1e-4, Math.abs(m)), edge = Math.max(0, road.hw[i] - 0.95); off[i] = clamp(sg * Math.min(sg * off[i], r - RMIN), -edge, edge); }
   const o = smooth(off, 700, 2), x = new Float64Array(n), y = new Float64Array(n);
@@ -22,11 +22,13 @@ export function planLine(road: RoadPath, c: Conditions, corner: { start: number;
   const lim = (c.maxLean * Math.PI) / 180, wet = Math.min(1, c.water / 0.4), mu = gripOf(c.surface, c, 10, tyreFactor(c, wet), wet)[0], hold = 0.55 * mu, leanAt = (k: number) => Math.min(Math.tan(lim * 0.87) * (0.62 + 0.38 * clamp((1 / Math.max(1e-4, Math.abs(k)) - 4) / 9, 0, 1)), hold) * G;
   const cruise = 22;
   for (let i = 0; i < n; i++) v[i] = Math.min(cruise, Math.sqrt(leanAt(k[i]) / Math.max(1e-4, Math.abs(k[i]))));
+  // over a crest the tyres go light: slow down so they keep most of their load
+  const zs = smooth(road.z, 200, 2), hop = Math.max(2, Math.round(3 / road.ds)); for (let i = hop; i < n - hop; i++) { const kz = (2 * zs[i] - zs[i - hop] - zs[i + hop]) / (hop * road.ds) ** 2; if (kz > 1e-3) v[i] = Math.min(v[i], Math.max(4, Math.sqrt((0.32 * G) / kz))); }
   // quick left-right changes: leave time to roll the bike over, more of it when the road is slippery
   const w = Math.max(1, Math.round(6 / road.ds)), roll = 0.75 * Math.min(1, mu / 1.1); for (let i = w; i < n - w; i++) { const dk = Math.abs(k[i + w] - k[i - w]); if (dk > 1e-4) v[i] = Math.max(3.6, Math.min(v[i], Math.cbrt((roll * G * 2 * w * road.ds) / dk))); else v[i] = Math.max(3.6, v[i]); }
   if (c.cornerSpeed > 0) for (let i = Math.max(0, corner.start - 3); i <= Math.min(n - 1, corner.end); i++) v[i] = c.cornerSpeed / 3.6;
   // braking gets only the grip that cornering and a downhill leave over
-  const acc = 2.6; for (let i = n - 2; i >= 0; i--) { const A = 0.6 * mu * G, lat = Math.min(A * 0.95, v[i + 1] ** 2 * Math.abs(k[i + 1])), up = (road.z[i + 1] - road.z[i]) / road.ds, dec = Math.max(0.25, Math.min(3.6, Math.sqrt(A * A - lat * lat) + Math.min(0, up) * G)); v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * dec * road.ds)); }
+  const acc = 2.6; for (let i = n - 2; i >= 0; i--) { const A = 0.6 * mu * G, lat = Math.min(A * 0.95, v[i + 1] ** 2 * Math.abs(k[i + 1])), up = (road.z[i + 1] - road.z[i]) / road.ds, dec = Math.max(0.25, Math.min(3.6 + Math.min(0, up) * G * 0.85, Math.sqrt(A * A - lat * lat) + Math.min(0, up) * G)); v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * dec * road.ds)); }
   for (let i = 1; i < n; i++) { const A = 0.62 * mu * G, lat = Math.min(A, v[i - 1] ** 2 * Math.abs(k[i])), up = (road.z[i] - road.z[i - 1]) / road.ds, a = Math.max(0.35, Math.min(acc, 0.6 * Math.sqrt(A * A - lat * lat) - Math.max(0, up) * G)); v[i] = Math.min(v[i], Math.sqrt(v[i - 1] ** 2 + 2 * a * road.ds)); }
   if (c.cornerSpeed > 0) for (let i = Math.max(0, corner.start - 3); i <= Math.min(n - 1, corner.end); i++) v[i] = c.cornerSpeed / 3.6;
   return { n, x, y, hdg: g.hdg, k, off: o, v, mu };
@@ -62,7 +64,8 @@ export class Autopilot {
     this.iv = clamp(this.iv + e * dt * 0.4, -0.6, 1.2);
     const drag = 0.5 * p.aero.rho * p.aero.area * p.aero.cd * v * v + 0.015 * m * G + m * G * b.R[6];
     const lat = v * Math.abs(b.u[5]), room = Math.sqrt(Math.max(0.6, (0.85 * Math.min(b.front.peak, b.rear.peak) * G) ** 2 - lat * lat));
-    const a = clamp(aff + 1.6 * e + this.iv, -Math.min(7.5, room), Math.min(3.2, room * 0.6));
+    // leaned over, drive takes load off the front wheel just when it has to steer, and a climb does the same
+    const over = Math.min(1, lat / (0.35 * b.front.peak * G)), climb = Math.max(0, G * b.R[6]), most = Math.max(0.3, 3.2 - over * (1.3 + climb)), a = clamp(aff + 1.6 * e + this.iv, -Math.min(7.5, room), Math.min(most, room * 0.6));
     // the rear tyre carries both cornering and drive: a rider rolls on only as far as it will hold
     const mu = b.rear.peak, upright = 1 - Math.min(1, lat / (0.3 * mu * G)), share = Math.sqrt(Math.max(0.01, ((0.7 + 0.2 * upright) * mu) ** 2 - (lat / G) ** 2)), F = Math.min(m * a + drag, share * 0.58 * m * G);
     const [lo, hi] = b.driveRange(v); let thr = 0, br = 0;
