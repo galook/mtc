@@ -2,7 +2,7 @@
 
     blender -b --python foliage.py -- <model.gltf> <object name or index> <out prefix> <kind>
 
-kind `whole`: the tree from 8 sides. `bough`: 4 single branches from above. `cluster`: 4 bunches of leaves.
+kind `whole`: the tree from 8 sides. `tuft`: a clump of grass, one side. `bough`: 4 single branches from above. `cluster`: 4 bunches of leaves.
 Each picture comes as _c (colour lit by an even sky, so depth shows) and _n (normal seen from the camera, softened towards the crown's shape).
 """
 import bpy, sys, math, numpy as np
@@ -13,7 +13,7 @@ sc = bpy.context.scene; obs = [o for o in bpy.data.objects if o.type == 'MESH'];
 for o in obs:
     if o is not ob: bpy.data.objects.remove(o)
 ob.matrix_world = Matrix(); me = ob.data
-sc.render.engine = 'CYCLES'; sc.cycles.samples = 48; sc.cycles.use_denoising = False; sc.cycles.transparent_max_bounces = 48; sc.cycles.max_bounces = 3; sc.cycles.diffuse_bounces = 2; sc.render.film_transparent = True; sc.render.use_persistent_data = True
+sc.render.engine = 'CYCLES'; sc.cycles.samples = 48; sc.cycles.use_denoising = False; sc.cycles.transparent_max_bounces = 24; sc.cycles.max_bounces = 3; sc.cycles.diffuse_bounces = 2; sc.render.film_transparent = True; sc.render.use_persistent_data = True
 try:
     p = bpy.context.preferences.addons['cycles'].preferences; p.compute_device_type = 'METAL'; p.get_devices(); [setattr(d, 'use', d.type == 'METAL') for d in p.devices]; sc.cycles.device = 'GPU'
 except Exception as e: print('cpu', e)
@@ -27,7 +27,7 @@ def shade(centre, squash):
     """Two node set-ups per material: plain diffuse, and the camera-space normal."""
     done = []
     for m in me.materials:
-        t = m.node_tree; img = next((n for n in t.nodes if n.type == 'TEX_IMAGE' and n.image and 'diff' in n.image.name), None) or next(n for n in t.nodes if n.type == 'TEX_IMAGE'); leafy = any(k in m.name for k in ('twig', 'leaves')); nd = t.nodes.new; L = t.links.new; res = next(n for n in t.nodes if n.type == 'OUTPUT_MATERIAL')
+        t = m.node_tree; img = next((n for n in t.nodes if n.type == 'TEX_IMAGE' and n.image and 'diff' in n.image.name), None) or next(n for n in t.nodes if n.type == 'TEX_IMAGE'); leafy = any(k in m.name for k in ('twig', 'leaves', 'grass')); nd = t.nodes.new; L = t.links.new; res = next(n for n in t.nodes if n.type == 'OUTPUT_MATERIAL')
         dif = nd('ShaderNodeBsdfDiffuse'); L(img.outputs[0], dif.inputs[0]); front = dif
         if leafy: tr = nd('ShaderNodeBsdfTranslucent'); L(img.outputs[0], tr.inputs[0]); front = nd('ShaderNodeMixShader'); front.inputs[0].default_value = 0.35; L(dif.outputs[0], front.inputs[1]); L(tr.outputs[0], front.inputs[2])
         geo = nd('ShaderNodeNewGeometry'); vec = lambda op, a, b=None, s=None: (lambda n: (setattr(n, 'operation', op), L(a, n.inputs[0]), (L(b, n.inputs[1]) if hasattr(b, 'links') else setattr(n.inputs[1], 'default_value', b)) if b is not None else None, setattr(n.inputs['Scale'], 'default_value', s) if s is not None else None, n.outputs[0])[-1])(nd('ShaderNodeVectorMath'))
@@ -45,7 +45,7 @@ alpha_of = lambda m, i: alpha_link(m)
 cam = bpy.data.objects.new('cam', bpy.data.cameras.new('cam')); sc.collection.objects.link(cam); sc.camera = cam; cam.data.type = 'ORTHO'; cam.data.clip_end = 500
 def shoot(name, centre, look, up, width, height, px, setup):
     z = -Vector(look).normalized(); x = Vector(up).cross(z).normalized(); y = z.cross(x); cam.matrix_world = Matrix.Translation(Vector(centre) + z * 100) @ Matrix((x, y, z)).transposed().to_4x4(); cam.data.ortho_scale = max(width, height); sc.render.resolution_x, sc.render.resolution_y = px; sc.render.resolution_percentage = 100
-    for k, tag, view, n in ((0, 'c', 'Standard', 48), (1, 'n', 'Raw', 24)): setup(k); sc.cycles.samples = n; sc.view_settings.view_transform = view; sc.render.filepath = f'{out}_{name}_{tag}.png'; bpy.ops.render.render(write_still=True)
+    for k, tag, view, n in ((0, 'c', 'Standard', 24), (1, 'n', 'Raw', 8)): setup(k); sc.cycles.samples = n; sc.view_settings.view_transform = view; sc.render.filepath = f'{out}_{name}_{tag}.png'; bpy.ops.render.render(write_still=True)
 def keep(faces):
     """A new object holding only some faces."""
     m = me.copy(); import bmesh; b = bmesh.new(); b.from_mesh(m); b.faces.ensure_lookup_table(); bmesh.ops.delete(b, geom=[f for f, k in zip(b.faces, faces) if not k], context='FACES'); b.to_mesh(m); b.free(); o = bpy.data.objects.new('part', m); sc.collection.objects.link(o); return o
@@ -56,7 +56,9 @@ def islands():
         if (q == l).all(): return l
         l = q
 
-if kind == 'whole':
+if kind == 'tuft':
+    lo, hi = co.min(0), co.max(0); W = float(max(hi[0] - lo[0], hi[2] - lo[2])) * 1.02; c = ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, max(lo[2], 0) + W / 2); print('SIZE', which, round(W, 3)); shoot('0', c, (0, 1, 0), (0, 0, 1), W, W, (512, 512), shade((c[0], c[1], -W), (1, 1, 1)))
+elif kind == 'whole':
     base = co[co[:, 2] < co[:, 2].min() + 0.5].mean(0); ob.location = (-base[0], -base[1], 0); r = np.hypot(co[:, 0] - base[0], co[:, 1] - base[1]); H = float(co[:, 2].max()); W = 2.04 * float(np.quantile(r, 0.9995)); tall = H / W > 1.7; px = (256, 1024) if tall else (512, 512); H *= 1.01; W2 = max(W, H * px[0] / px[1]); H2 = W2 * px[1] / px[0]
     crown = float(np.median(co[:, 2])); setup = shade((0, 0, crown), (1, 1, 0.35 if tall else 0.8)); print('SIZE', which, 'frame', round(W2, 3), round(H2, 3), 'tree', round(W, 3), round(H, 3))
     for k in range(8): a = k * math.pi / 4; shoot(str(k), (0, 0, H2 / 2), (-math.cos(a), -math.sin(a), 0), (0, 0, 1), W2, H2, px, setup)

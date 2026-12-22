@@ -13,7 +13,7 @@ function geom(pos: number[] | Float32Array, nor: number[] | Float32Array, uv: nu
 export function nearTerrain(gr: Ground, mat: THREE.Material, corner: number, half: number): THREE.Group {
   const S = 1.5, n = Math.round((2 * half) / S), CH = 70, M = 4, out = new THREE.Group(), ix = gr.main, road = gr.road;
   const fine = (a: number, b: number) => { if (a < 0 || b < 0 || a >= n || b >= n) return false; const q = b * ix.n + a; return ix.road[q] >= 0 && ix.dist[q] < road.hw[ix.at[q]] + 3.6 && Math.abs(ix.at[q] - corner) < 260; };
-  const level = (x: number, y: number, f: boolean) => gr.height(x, y, f ? 0.07 : 0.3), nrm = (x: number, y: number, o: number[]) => { const e = 0.6, h: H = (p, q) => gr.height(p, q); const u = (h(x - e, y) - h(x + e, y)) / (2 * e), v = (h(x, y - e) - h(x, y + e)) / (2 * e), l = 1 / Math.hypot(u, v, 1); o.push(u * l, v * l, l); };
+  const level = (x: number, y: number, f: boolean) => { const e = f ? gr.edge(x, y) : null; return gr.height(x, y, f ? 0.07 : 0.3) - (e && e.e > -0.1 && e.e < VERGE - 0.35 ? 0.06 : 0); }, /* the verge strip lies on top here */ nrm = (x: number, y: number, o: number[]) => { const e = 0.6, h: H = (p, q) => gr.height(p, q); const u = (h(x - e, y) - h(x + e, y)) / (2 * e), v = (h(x, y - e) - h(x, y + e)) / (2 * e), l = 1 / Math.hypot(u, v, 1); o.push(u * l, v * l, l); };
   for (let cb = 0; cb < n; cb += CH) for (let ca = 0; ca < n; ca += CH) {
     const w = Math.min(CH, n - ca), h = Math.min(CH, n - cb), pos: number[] = [], nor: number[] = [], uv: number[] = [], idx: number[] = [], grid = new Int32Array((w + 1) * (h + 1)).fill(-1);
     const put = (x: number, y: number, z: number) => { pos.push(x, y, z); nrm(x, y, nor); uv.push(x / (2 * half) + 0.5, y / (2 * half) + 0.5); return pos.length / 3 - 1; };
@@ -35,6 +35,18 @@ export function nearTerrain(gr: Ground, mat: THREE.Material, corner: number, hal
 function skirt(pos: number[], nor: number[], uv: number[], idx: number[], grid: Int32Array, w: number, h: number, l: boolean, r: boolean, b: boolean, t: boolean) {
   const run = (ids: number[]) => { let prev = -1, pd = -1; for (const v of ids) { if (v < 0) { prev = -1; continue; } pos.push(pos[v * 3], pos[v * 3 + 1], pos[v * 3 + 2] - 18); nor.push(nor[v * 3], nor[v * 3 + 1], nor[v * 3 + 2]); uv.push(uv[v * 2], uv[v * 2 + 1]); const d = pos.length / 3 - 1; if (prev >= 0) idx.push(prev, pd, d, prev, d, v, prev, d, pd, prev, v, d); prev = v; pd = d; } };
   if (l) run(Array.from({ length: h + 1 }, (_, j) => grid[j * (w + 1)])); if (r) run(Array.from({ length: h + 1 }, (_, j) => grid[j * (w + 1) + w])); if (b) run(Array.from({ length: w + 1 }, (_, i) => grid[i])); if (t) run(Array.from({ length: w + 1 }, (_, i) => grid[h * (w + 1) + i]));
+}
+
+/** Reach of the finely cut strip beside the paving */
+const VERGE = 2.2;
+/** Ground right beside the road, cut along the road's own edge so that the edge runs smooth. Uses the terrain's material. */
+export function verge(gr: Ground, mat: THREE.Material, corner: number, half: number): THREE.Group {
+  const r = gr.road, out = new THREE.Group(), at = [-0.12, 0.02, 0.12, 0.3, 0.6, 1, 1.5, VERGE - 0.3, VERGE], W = at.length, i0 = Math.max(1, corner - 250), i1 = Math.min(r.n - 2, corner + 250), SEG = 60;
+  for (const sd of [1, -1]) for (let s0 = i0; s0 < i1; s0 += SEG) {
+    const n = Math.min(i1, s0 + SEG) - s0, rows = n * 2 + 1, pos: number[] = [], nor: number[] = [], uv: number[] = [], idx: number[] = []; if (n < 1) continue;
+    for (let k = 0; k < rows; k++) { const t = s0 + k / 2, i = Math.min(r.n - 2, Math.floor(t)), f = t - i, h = r.hdg[i] + (r.hdg[i + 1] - r.hdg[i]) * f, w = r.hw[i] + (r.hw[i + 1] - r.hw[i]) * f, cx = r.x[i] + (r.x[i + 1] - r.x[i]) * f, cy = r.y[i] + (r.y[i + 1] - r.y[i]) * f; at.forEach((a, c) => { const d = sd * (w + a + (c > 0 && c < 4 ? Math.sin(t * 1.9 + sd) * 0.02 + Math.sin(t * 5.3) * 0.015 : 0)), x = cx - Math.sin(h) * d, y = cy + Math.cos(h) * d, g = (p: number, q: number) => gr.height(p, q), z = g(x, y) + (c === 0 ? -0.05 : c === 1 ? 0.004 : c < W - 1 ? 0.012 : -0.05), e = 0.4, u = (g(x - e, y) - g(x + e, y)) / (2 * e), v = (g(x, y - e) - g(x, y + e)) / (2 * e), l = 1 / Math.hypot(u, v, 1); pos.push(x, y, z); nor.push(u * l, v * l, l); uv.push(x / (2 * half) + 0.5, y / (2 * half) + 0.5); if (k && c) { const q = k * W + c; idx.push(q - W - 1, q - 1, q, q - W - 1, q, q - W); } }); }
+    const P = new Float32Array(pos), I = new Uint32Array(idx); upward(P, I); const m = new THREE.Mesh(geom(P, nor, uv, I), mat); m.receiveShadow = true; out.add(m);
+  } return out;
 }
 
 /** Ring of coarser terrain around a finished square. */

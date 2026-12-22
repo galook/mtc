@@ -15,6 +15,7 @@ import { Shards } from './render/shards';
 import { toWorld, View } from './render/view';
 import { PIECES, PN, shakeAt } from './ride/wreck';
 import type { Hint } from './world/turns';
+import { walls } from './world/walls';
 import { applyConditions, keyPush, Simulation, type Mode, type Sample } from './sim';
 import { loadPlace, type Place } from './world/place';
 import { reversed } from './world/road';
@@ -38,7 +39,7 @@ const fit = () => { const b = stage.getBoundingClientRect(); if (b.width > 10) v
 async function open(la: number, lo: number, hint?: Hint) {
   if (busy) return; busy = true; loading.hidden = false; const say = (t: string, f: number) => { loadT.textContent = t; loadB.style.transform = `scaleX(${f})`; }; say('Starting the graphics', 0.02);
   try {
-    const [p] = await Promise.all([loadPlace(la, lo, say, hint), boot()]); place = p; flip = false; c.surface = p.surface; c.traffic = p.traffic; c.patches = []; tele.forget(); ride.hidden = false; picker.close(); fit(); build(); await view.build(p, worldC(), say); cams = new Cameras(view.cam, (x, y) => view.ground.height(x, y)); cams.mode = cam.el.querySelector<HTMLElement>('[aria-checked=true]')!.dataset.v as CamMode;
+    const [p] = await Promise.all([loadPlace(la, lo, say, hint), boot()]); place = p; flip = false; c.surface = p.surface; c.traffic = p.traffic; c.patches = []; tele.forget(); ride.hidden = false; picker.close(); fit(); build(); await view.build(p, worldC(), say); cams = new Cameras(view.cam, (x, y) => view.ground.height(x, y)); cams.inside = walls(p); cams.mode = cam.el.querySelector<HTMLElement>('[aria-checked=true]')!.dataset.v as CamMode;
     credit.textContent = p.credit.join(' · '); history.replaceState(null, '', `#${la.toFixed(5)},${lo.toFixed(5)}${hint ? `,${Math.round(hint.from * 57.2958)},${Math.round(hint.to * 57.2958)}` : ''}`); build(); begin(); canvas.focus();
   } catch (e) { console.error(e); picker.open(); picker.say(/\.$/.test((e as Error).message) ? (e as Error).message : 'That bend could not be built. Try another one.', true); ride.hidden = true; place = null; } finally { busy = false; loading.hidden = true; }
 }
@@ -115,4 +116,4 @@ function frame(now: number) {
 const doneAt = () => { if (sim!.finished) fin ||= sim!.time; else fin = 0; return fin + (sim!.down ? 4.5 : 1.8); }; let fin = 0;
 boot().then(() => view.r.setAnimationLoop(frame)).catch((e) => { picker.say('This browser cannot start 3D graphics (it needs WebGPU or WebGL 2).', true); console.error(e); });
 const from = location.hash.slice(1).split(',').map(Number); if ((from.length === 2 || from.length === 4) && from.every(Number.isFinite)) open(from[0], from[1], from.length === 4 ? { from: from[2] / 57.2958, to: from[3] / 57.2958 } : undefined); else picker.open();
-if (import.meta.env.DEV) Object.assign(window as any, { app: { view, picker, rig, c, tele, panel, setCam, begin, changed, seek, open, get sim() { return sim; }, get T() { return T; }, get dpr() { return dpr; }, pause: () => { playing = false; icons(); }, play: () => { playing = true; icons(); }, build, keep: () => (tele as any).keep.click(), mode: (m: Mode) => { who.set(m); mode = m; begin(); }, frame: () => { show(1 / 60); view.render(); } } });
+if (import.meta.env.DEV) Object.assign(window as any, { app: { view, picker, rig, c, tele, panel, setCam, begin, changed, seek, open, get sim() { return sim; }, get T() { return T; }, get dpr() { return dpr; }, pause: () => { playing = false; icons(); }, play: () => { playing = true; icons(); }, build, keep: () => (tele as any).keep.click(), mode: (m: Mode) => { who.set(m); mode = m; begin(); }, frame: () => { show(1 / 60); view.render(); }, /** Saves the ride on screen for tools/blender/film.py, for example app.film({ name: 'furka', from: 2, to: 8 }) */ film: async (o?: import('./render/film').FilmOptions) => { const was = playing; view.r.setAnimationLoop(null); cams?.cut(); try { return await (await import('./render/film')).film({ view, rig: rig.group, conditions: c, end: end(), at: (t, dt) => { playing = true; T = t; show(dt); } }, o); } finally { playing = was; view.r.setAnimationLoop(frame); } } } });

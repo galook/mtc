@@ -6,6 +6,7 @@ import type { BikeParams } from '../physics/params';
 import { FlatSurface } from '../physics/surface';
 import { J, NJ, REST, ridingJoints } from '../ride/body';
 import { PIECES, PN } from '../ride/wreck';
+import { finish } from './finish';
 import { breakable } from './pieces';
 
 const M4 = THREE.Matrix4, V = (a: ArrayLike<number>, i = 0) => new THREE.Vector3(a[i], a[i + 1], a[i + 2]);
@@ -37,7 +38,7 @@ export class Rig {
     }
     this.loose = breakable((n) => { const o = this.group.getObjectByName(n) as THREE.Mesh | undefined; return o?.isMesh ? o : undefined; }); for (const p of this.loose.values()) this.group.add(p.group);
     const R = new THREE.Group(); R.matrixAutoUpdate = false; this.group.add(R); for (const o of [...rider.scene.children]) R.add(o); R.updateMatrixWorld(true); const inv = R.matrixWorld.clone().invert(); R.traverse((o: any) => { if (o.isBone) { this.bones.set(o.name, o); const m = inv.clone().multiply(o.matrixWorld); this.rest.set(o.name, m); this.restInv.set(o.name, m.clone().invert()); o.matrixAutoUpdate = false; } if (o.isMesh) { o.frustumCulled = false; if (/helmet|visor|lining/.test(o.name)) this.helmet.push(o); } }); this.riderGroup = R;
-    this.group.traverse((o: any) => { if (o.isMesh) { o.castShadow = o.material.name !== 'screen'; o.receiveShadow = true; if (!o.isSkinnedMesh) o.frustumCulled = false; } }); this.group.add(this.beam, this.beamAt); this.beam.target = this.beamAt; this.beam.map = beamPattern(); this.group.name = 'rig';
+    this.group.traverse((o: any) => { if (o.isMesh) { o.castShadow = o.material.name !== 'screen'; o.receiveShadow = true; if (!o.isSkinnedMesh) o.frustumCulled = false; } }); this.group.add(this.beam, this.beamAt); this.beam.target = this.beamAt; this.beam.map = beamPattern(); this.group.name = 'rig'; finish(this.group, this.wet);
   }
   private riderGroup!: THREE.Group;
   setup(p: BikeParams) { this.k = new Bike({ ...p, shock: { ...p.shock } }, new FlatSurface()); }

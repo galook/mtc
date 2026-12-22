@@ -11,7 +11,7 @@ from PIL import Image
 src, out = sys.argv[1:3]; META = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../src/render/scans.json')
 # name: (scan, pixels, metres across, how much of the slow brightness change to remove)
 SCANS = {'asphalt': ('asphalt_04', 2048, 4.04, 0.85), 'cracked': ('asphalt_02', 2048, 3.0, 0.7), 'setts': ('patterned_cobblestone', 2048, 2.5, 0.5),
-         'turf': ('leafy_grass', 1024, 2.0, 0.85), 'meadow': ('forrest_ground_01', 1024, 2.0, 0.8), 'gravel': ('gravel_floor_02', 1024, 2.0, 0.85), 'rock': ('rock_face_03', 1024, 2.7, 0.6), 'litter': ('forest_leaves_03', 1024, 2.3, 0.7)}
+         'turf': ('leafy_grass', 1024, 2.0, 0.85), 'meadow': ('forrest_ground_01', 1024, 2.0, 0.8), 'gravel': ('gravel_floor_02', 1024, 2.0, 0.85), 'rock': ('rock_face_03', 1024, 2.7, 0.6), 'litter': ('forest_leaves_03', 1024, 2.3, 0.7), 'bark': ('pine_bark', 1024, 2.0, 0.6)}
 lin = lambda v: np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)
 srgb = lambda v: np.where(v <= 0.0031308, v * 12.92, 1.055 * np.clip(v, 0, None) ** (1 / 2.4) - 0.055)
 def blur(a, r):  # wraps round the edges, like the texture does

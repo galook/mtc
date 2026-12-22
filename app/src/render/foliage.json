@@ -1,0 +1,14 @@
+{
+ "broad": {
+  "aspect": 1.0,
+  "pad": 1.0
+ },
+ "tall": {
+  "aspect": 0.25,
+  "pad": 1.4235
+ },
+ "young": {
+  "aspect": 1.0,
+  "pad": 1.0
+ }
+}

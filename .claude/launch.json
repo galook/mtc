@@ -20,20 +20,6 @@
         "preview"
       ],
       "port": 5200
-    },
-    {
-      "name": "gfx-test",
-      "runtimeExecutable": "pnpm",
-      "runtimeArgs": [
-        "--dir",
-        "/private/tmp/claude-501/s/598566775547/scratchpad/mirror",
-        "exec",
-        "vite",
-        "--port",
-        "5231",
-        "--strictPort"
-      ],
-      "port": 5231
     }
   ]
 }
