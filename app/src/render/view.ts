@@ -25,6 +25,9 @@ export class View {
     const L = this.air.sun; L.castShadow = true; L.shadow.mapSize.set(2048, 2048); L.shadow.camera.near = 1; L.shadow.camera.far = 1600; L.shadow.bias = -0.00012; L.shadow.normalBias = 0.05; this.csm = new CSMShadowNode(L, { cascades: 3, maxFar: 320, mode: 'custom', lightMargin: 260, customSplitsCallback: (_n: number, _a: number, _f: number, o: number[]) => o.push(0.04, 0.2, 1) } as any); this.csm.fade = true; (L.shadow as any).shadowNode = this.csm;
     this.dry = picture(this.r, this.scene, this.cam, false);
   }
+  /** Moves the middle of the picture by `x` and `y` screen pixels, right and down, so that whatever covers a part of it does not cover the bike. Has to be asked for before every frame: the antialiasing clears it. */
+  aside(x: number, y: number) { if (!x && !y) return; const s = this.r.getDrawingBufferSize(this.buf), k = this.r.getPixelRatio(); this.cam.setViewOffset(s.x, s.y, -x * k, -y * k, s.x, s.y); }
+  private buf = new THREE.Vector2();
   size(w: number, h: number, dpr: number) { this.r.setPixelRatio(dpr); this.r.setSize(w, h, false); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); (this.csm as any)?.mainFrustum && this.csm!.updateFrustums(); }
   async build(place: Place, c: Conditions, say: (t: string, f: number) => void) {
     const wait = () => new Promise((r) => setTimeout(r)), drop = this.world; if (drop) { this.root.remove(drop); drop.traverse((o: any) => { o.geometry?.dispose(); const m = o.material; if (m) {  m.dispose(); } }); } this.place = place; const W = (this.world = new THREE.Group()); this.root.add(W); this.roadMesh = null;
