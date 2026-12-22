@@ -4,6 +4,8 @@ import { nearest, type Nearest, type RoadPath } from './road';
 
 export type HeightFn = (x: number, y: number) => number;
 const N = 8192, STEP = 0.12;
+/** How bumpy the road is, 1 for an ordinary worn road. Cobbles double it. */
+export const roughness = (c: Conditions) => c.roughness * (c.surface === 'sett' ? 2 : 1);
 
 /** Road plus the ground beside it, with bumps, patches and speed-dependent grip. */
 export class RoadSurface implements Surface {
@@ -16,7 +18,7 @@ export class RoadSurface implements Surface {
     this.refresh();
   }
   refresh() { this.wet = Math.min(1, this.c.water / 0.4); this.tf = tyreFactor(this.c, this.wet); this.cache.clear(); this.hint = -1; }
-  bump(s: number, d: number): number { const f = (s / STEP) % N, i = f | 0, t = f - i, j = (i + 1) % N, m = Math.max(0, Math.min(1, d / 5 + 0.5)); const a = this.bumps[0], b = this.bumps[1]; return ((a[i] + (a[j] - a[i]) * t) * (1 - m) + (b[i] + (b[j] - b[i]) * t) * m) * this.c.roughness * (this.c.surface === 'sett' ? 2 : 1); }
+  bump(s: number, d: number): number { const f = (s / STEP) % N, i = f | 0, t = f - i, j = (i + 1) % N, m = Math.max(0, Math.min(1, d / 5 + 0.5)); const a = this.bumps[0], b = this.bumps[1]; return ((a[i] + (a[j] - a[i]) * t) * (1 - m) + (b[i] + (b[j] - b[i]) * t) * m) * roughness(this.c); }
   at(i: number) { this.hint = i; }
   /** Height on the road plane, without bumps. */
   roadZ(i: number, t: number, d: number): number { const r = this.road; return r.z[i] + (r.z[i + 1] - r.z[i]) * t + d * (r.bank[i] + (r.bank[i + 1] - r.bank[i]) * t) * this.c.bankScale; }

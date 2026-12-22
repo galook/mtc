@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { detail } from '../quality';
 
 /** Textures are computed here rather than downloaded, so they carry no licence and tile exactly. */
 const hash = (x: number, y: number, s: number) => { let h = (x * 374761393 + y * 668265263 + s * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
@@ -71,6 +72,8 @@ export const grassCard = () => canvasTex(256, 256, (g) => {
 });
 export const bark = () => canvasTex(128, 256, (g) => { const d = g.createImageData(128, 256); for (let y = 0; y < 256; y++) for (let x = 0; x < 128; x++) { const f = fbm(x / 128, (y / 256) * 0.5, 14, 4, 3), q = 52 + f * 78, i = (y * 128 + x) * 4; d.data[i] = q * 1.06; d.data[i + 1] = q * 0.92; d.data[i + 2] = q * 0.78; d.data[i + 3] = 255; } g.putImageData(d, 0, 0); });
 export const chevron = () => canvasTex(256, 256, (g) => { g.fillStyle = '#f4f4f2'; g.fillRect(0, 0, 256, 256); g.fillStyle = '#c3161c'; g.beginPath(); g.moveTo(60, 18); g.lineTo(130, 18); g.lineTo(206, 128); g.lineTo(130, 238); g.lineTo(60, 238); g.lineTo(136, 128); g.fill(); g.strokeStyle = '#c3161c'; g.lineWidth = 10; g.strokeRect(5, 5, 246, 246); });
-export function orthoTexture(c: OffscreenCanvas): THREE.Texture { const t = new THREE.CanvasTexture(c as unknown as HTMLCanvasElement); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t; }
 /** Paved ground in red, growing ground in green, half a metre at a time. */
 export function kindTexture(c: { n: number; kind: Uint8Array }): THREE.DataTexture { const { n } = c, d = new Uint8Array(n * n * 4); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const k = c.kind[y * n + x], o = ((n - 1 - y) * n + x) * 4; d[o] = k === 2 || k === 3 || k === 4 ? 255 : 0; d[o + 1] = k === 1 ? 255 : 0; d[o + 3] = 255; } const t = new THREE.DataTexture(d, n, n, THREE.RGBAFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.needsUpdate = true; return t; }
+/** The photo at a size this device can hold. The original stays as it is: the road's width was measured from it. */
+const fitted = (c: OffscreenCanvas) => { const k = detail.photo / Math.max(c.width, c.height); if (k >= 1) return c; const s = new OffscreenCanvas(Math.round(c.width * k), Math.round(c.height * k)), g = s.getContext('2d')!; g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, s.width, s.height); return s; };
+export function orthoTexture(full: OffscreenCanvas): THREE.Texture { const c = fitted(full), t = new THREE.CanvasTexture(c as unknown as HTMLCanvasElement); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t; }

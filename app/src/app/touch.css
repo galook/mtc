@@ -1,0 +1,62 @@
+/*
+ * Phones, and riding with two thumbs.
+ * `.touches` is on <html> once there is a finger, `.small` when the window is a phone's, upright or on its side.
+ * `data-touch` on the ride says how far a ride by touch is: off, ready, go or rest.
+ */
+/* how much of the picture is covered from below; typed, so that a script reads it in pixels */
+@property --b { syntax: '<length>'; inherits: true; initial-value: 0px; }
+:root { --st: env(safe-area-inset-top, 0px); --sr: env(safe-area-inset-right, 0px); --sb: env(safe-area-inset-bottom, 0px); --sl: env(safe-area-inset-left, 0px); }
+
+/* the page itself never scrolls, bounces or zooms under a thumb */
+.touches, .touches body { overscroll-behavior: none; } .touches .ride { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; } .touches .panel .scroll, .touches .plots { touch-action: pan-y; } .touches .panel .scroll { overscroll-behavior: contain; }
+
+/* ---- the controls */
+.touch { position: absolute; inset: 0; pointer-events: none; display: none; } .touches .ride:not([data-touch=off]) .touch { display: block; } .touch > *, .touch .quick > * { pointer-events: auto; }
+.touch .zone { position: absolute; bottom: 0; height: min(60%, 380px); touch-action: none; } .touch .steer { left: 0; width: 50%; } .touch .lever { right: 0; width: 50%; }
+.touch .base { position: absolute; bottom: calc(36px + var(--sb)); background: rgb(15 15 16 / .62); border-radius: 36px; font-size: 13px; line-height: 16px; display: flex; align-items: center; justify-content: space-between; overflow: hidden; transition: translate .2s var(--ease), background-color .15s var(--ease); } .touch .base.held { background: rgb(15 15 16 / .8); } .touch .base > span { position: relative; }
+.touch .steer .base { left: calc(16px + var(--sl)); width: 180px; height: 64px; padding: 0 14px; } .touch .lever .base { right: calc(16px + var(--sr)); width: 72px; height: 188px; padding: 14px 0; flex-direction: column; }
+.touch .knob { position: absolute; left: calc(50% - 24px); top: calc(50% - 24px); width: 48px; height: 48px; border-radius: 50%; background: var(--ink); box-shadow: 0 1px 4px rgb(0 0 0 / .4); } .touch .held .knob { background: #fff; }
+/* the lever fills from the middle: amber upwards for throttle, red downwards for the brake */
+.touch .lever .base::before, .touch .lever em { content: ''; position: absolute; left: 0; right: 0; height: 50%; } .touch .lever .base::before { bottom: 50%; background: var(--amber); opacity: .75; transform-origin: 50% 100%; transform: scaleY(max(0, var(--v, 0))); } .touch .lever em { top: 50%; background: var(--bad); opacity: .6; transform-origin: 50% 0; transform: scaleY(max(0, var(--v, 0) * -1)); }
+.touch .rear { position: absolute; right: calc(104px + var(--sr)); bottom: calc(36px + var(--sb)); width: 64px; height: 64px; border-radius: 50%; background: rgb(15 15 16 / .62); font-size: 13px; line-height: 16px; font-weight: 400; padding: 0 12px; white-space: normal; touch-action: none; } .touch .rear.held { background: var(--bad); color: #1b0a0a; }
+.touch .quick { position: absolute; right: calc(12px + var(--sr)); top: calc(12px + var(--st)); display: flex; gap: 8px; } .touch .quick button { width: 44px; height: 44px; }
+.touch .on { position: absolute; left: 50%; bottom: calc(var(--foot, 128px) + 36px + var(--sb)); translate: -50% 0; padding: 0 24px; display: none; } [data-touch=rest] .touch .on { display: inline-flex; } .touches [data-touch=rest] .dock :is([aria-label=Play], [aria-label=Pause]) { display: none; } [data-touch=rest] .touch :is(.zone, .rear, .quick), .touches [data-touch=rest] .over > .cue { display: none; }
+/* while the thumbs are at work the rest of the screen is the picture */
+.touches .ride:is([data-touch=ready], [data-touch=go]) :is(.dock, .bar-l, .bar-r) { display: none; } .touches .ride:is([data-touch=ready], [data-touch=go]) .foot { bottom: calc(240px + var(--sb)); }
+.touches .ride:is([data-touch=ready], [data-touch=go]) { --b: 160px; }
+html:not(.touches) .check.tilt, html:not(.touches) .check.tilt + .note { display: none; }
+/* a desktop browser has its own way to full screen */
+html:not(.touches, .small) .dock .full { display: none; }
+
+/* ---- the small screen */
+.small .over { inset: 0; } .small .top { inset: calc(12px + var(--st)) calc(12px + var(--sr)) auto calc(12px + var(--sl)); } .small kbd { display: none; }
+.small .hud { transform: none; margin: 0; width: 148px; padding: 8px 12px; gap: 0; font-size: 13px; } .small .big { gap: 6px; } .small .big b { font-size: 36px; line-height: 40px; } .small .grip { margin-top: 4px; gap: 4px; font-size: 12px; } .small .grip div { grid-template-columns: 58px 1fr; }
+.small :is(.bar-l, .bar-r) { gap: 8px; } .small :is(.bar-l, .bar-r) button { height: 40px; }
+.small .foot { bottom: calc(24px + var(--sb)); left: calc(8px + var(--sl)); right: calc(8px + var(--sr)); width: auto; transform: none; gap: 8px; } .small .credit { bottom: calc(4px + var(--sb)); left: calc(12px + var(--sl)); right: calc(12px + var(--sr)); font-size: 10px; line-height: 14px; }
+.small .hint { font-size: 14px; max-width: 420px; }
+.small .dock { flex-wrap: wrap; padding: 4px; gap: 0; justify-content: space-between; } .small .dock button { height: 44px; } .small .dock .round { width: 44px; } .small .dock > input { flex: 1 1 calc(100% - 180px); } .small .dock [aria-label='Hide the controls'] { display: none; }
+.small .menu > button > span { display: none; } .small .pop .seg button { height: 44px; font-size: 16px; } .small .pop { bottom: calc(100% + 8px); }
+.small input[type=range] { height: 32px; } .small input[type=range]::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -9px; } .small input[type=range]::-moz-range-thumb { width: 22px; height: 22px; }
+/* 16 px keeps an iPhone from zooming the page when a list gets the focus */
+.small select { font-size: 16px; height: 40px; max-width: 200px; } .small .panel :is(.chips button, summary, .head button, .wide) { height: 40px; } .small .panel .chips button { font-size: 14px; } .small input[type=checkbox] { width: 20px; height: 20px; } .small .check { min-height: 40px; } .small .swatches button { width: 36px; height: 36px; }
+.small .result { padding: 12px; gap: 12px; } .small .result h2 { font-size: 22px; line-height: 26px; } .small .result dl { gap: 4px 20px; } .small .result dd { font-size: 18px; line-height: 22px; } .small .acts button { height: 44px; }
+
+/* the drawers become sheets that leave the ride in view above them */
+.small .ride:is(.open-left, .open-right) { --l: 0px; --r: 0px; } .small .panel { padding-bottom: var(--sb); }
+@media (orientation: portrait) {
+  .small .panel:is(.left, .right) { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 60%; border-radius: 16px 16px 0 0; transform: translateY(100%); } .small .panel.open { transform: none; }
+  .small .ride:is(.open-left, .open-right) { --b: 60vh; } .small .ride:is(.open-left, .open-right) :is(.foot, .bar-l, .bar-r, .touch, .credit) { display: none; }
+  .small .result dl { display: grid; grid-template-columns: 1fr 1fr; }
+  .small .top { flex-wrap: nowrap; } .small .top > :is(.bar-l, .bar-r) { margin: 0; flex-direction: column; align-items: stretch; } .small .top > .bar-l { margin-left: auto; }
+}
+@media (orientation: landscape) {
+  .small .panel:is(.left, .right) { width: calc(320px + var(--sl)); } .small .panel.left { padding-left: var(--sl); } .small .panel.right { padding-right: var(--sr); }
+  .small .ride.open-left { --l: 320px; } .small .ride.open-right { --r: 320px; } .small .ride:is(.open-left, .open-right) :is(.foot, .touch) { display: none; } .small .ride.open-left .top { display: none; }
+  .small .foot { max-width: 760px; margin: 0 auto; } .small .result dl { grid-column: auto; flex-wrap: nowrap; gap: 4px 16px; } .small .acts { grid-column: auto; flex-wrap: nowrap; } .small .result dt { white-space: nowrap; font-size: 12px; } .small .acts button { padding: 0 10px; } .small .dock { flex-wrap: nowrap; } .small .dock > input { flex: 1 1 80px; }
+  /* the coach's card goes between the speedometer and the buttons, so the road ahead stays in view */
+  .touches .ride:is([data-touch=ready], [data-touch=go]) .over > .cue { top: 12px; left: calc(172px + var(--sl)); right: calc(120px + var(--sr)); width: auto; max-width: 280px; margin: 0 auto; transform: none; padding: 8px 12px; gap: 4px; } .touches .ride:is([data-touch=ready], [data-touch=go]) .over > .cue .ask b { font-size: 22px; line-height: 26px; }
+  .touches .ride:is([data-touch=ready], [data-touch=go]) { --b: 0px; } .touches .ride:is([data-touch=ready], [data-touch=go]) .foot { bottom: calc(28px + var(--sb)); left: calc(208px + var(--sl)); right: calc(180px + var(--sr)); }
+}
+
+/* ---- nothing to draw with */
+.nogfx { position: fixed; inset: 0; z-index: 20; background: var(--page); display: grid; place-items: center; overflow: auto; padding: 24px; } .nogfx > div { max-width: 440px; display: grid; gap: 16px; } .nogfx p { color: var(--ink2); font-size: 16px; line-height: 24px; } .nogfx .primary { justify-self: start; padding: 0 20px; }

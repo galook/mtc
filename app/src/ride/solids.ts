@@ -9,6 +9,8 @@ const CELL = 4;
 export class Solids {
   private grid = new Map<string, Solid[]>(); count = 0;
   add(s: Solid) { this.count++; const k = new Set([this.key(s.x0, s.y0), this.key(s.x1, s.y1)]); for (const q of k) { const l = this.grid.get(q); if (l) l.push(s); else this.grid.set(q, [s]); } }
+  /** Each of them once. */
+  all() { return new Set([...this.grid.values()].flat()); }
   private key(x: number, y: number) { return `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`; }
   near(x: number, y: number, out: Set<Solid>) { out.clear(); for (const a of [-CELL, 0, CELL]) for (const b of [-CELL, 0, CELL]) for (const s of this.grid.get(this.key(x + a, y + b)) ?? []) out.add(s); return out; }
 }

@@ -1,0 +1,5 @@
+.sound { display: flex; align-items: center; gap: 8px; }
+.sound input[type=range] { width: 76px; }
+.sound[data-off] input[type=range] { opacity: .45; }
+/* a phone has its own volume buttons */
+@media (pointer: coarse) { .sound input[type=range] { display: none; } }

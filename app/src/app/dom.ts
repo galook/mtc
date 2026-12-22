@@ -7,7 +7,8 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Record<s
 const NS = 'http://www.w3.org/2000/svg';
 export function s(tag: string, a: Record<string, string | number> = {}, ...kids: (Node | string)[]): SVGElement { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(a)) e.setAttribute(k, String(v)); e.append(...kids); return e; }
 const ICON: Record<string, string> = {
-  play: 'M7 5l11 7-11 7z', pause: 'M8 5v14M16 5v14', restart: 'M4 12a8 8 0 1 0 2.6-5.9M4 4v4h4', map: 'M9 4L3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5zM9 4v13.5M15 6.5V20', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4', flip: 'M7 4L3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7', plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18', panels: 'M4 5h16v14H4zM9 5v14M15 5v14',
+  more: 'M7 10l5 5 5-5',
+  play: 'M7 5l11 7-11 7z', pause: 'M8 5v14M16 5v14', restart: 'M4 12a8 8 0 1 0 2.6-5.9M4 4v4h4', map: 'M9 4L3 6.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5zM9 4v13.5M15 6.5V20', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4', flip: 'M7 4L3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7', plus: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18', hide: 'M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4',
 };
 export const icon = (n: string) => s('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: n === 'play' ? 'currentColor' : 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, s('path', { d: ICON[n] }));
 export type How = 'measured' | 'derived' | 'estimated';

@@ -1,11 +1,24 @@
 import '@fontsource/barlow/latin-400.css'; import '@fontsource/barlow/latin-ext-400.css'; import '@fontsource/barlow/latin-500.css'; import '@fontsource/barlow/latin-ext-500.css'; import '@fontsource/barlow-semi-condensed/latin-500.css'; import '@fontsource/barlow-semi-condensed/latin-ext-500.css'; import './style.css';
 import * as THREE from 'three/webgpu';
 import { h, icon, segmented } from './app/dom';
+import { Coach } from './app/coach';
+import { menu, RideScreen } from './app/layout';
 import { Panel, type Change } from './app/panel';
+import { Building } from './app/building';
 import { Picker } from './app/picker';
+import { recent } from './app/recent';
+import { ResultCard } from './app/result';
+import { overRoad } from './app/results';
 import { Telemetry, toRun } from './app/telemetry';
+import { keepAddress, linkedConditions, readLink, writeLink, type Bend, type Linked } from './app/link';
+import { paintIn, pickPaint, Share } from './app/share';
+import { canDraw, lighten, noGraphics } from './app/support';
+import { told } from './app/told';
+import { Touch } from './app/touch';
 import { MATERIALS, defaults, type Conditions } from './physics/conditions';
+import { Sound } from './audio/sound';
 import { Cameras, type CamMode, type Fall } from './render/cameras';
+import { Dash } from './render/dash';
 import { Effects } from './render/effects';
 import { Rain } from './render/rain';
 import { PathLine } from './render/pathline';
@@ -17,6 +30,9 @@ import { PIECES, PN, shakeAt } from './ride/wreck';
 import type { Hint } from './world/turns';
 import { walls } from './world/walls';
 import { applyConditions, keyPush, Simulation, type Mode, type Sample } from './sim';
+import { rideThrough } from './ride/ride';
+import { Rides } from './ride/rides';
+import type { Extent } from './sim';
 import { loadPlace, type Place } from './world/place';
 import { reversed } from './world/road';
 
@@ -27,22 +43,64 @@ let mode: Mode = 'auto', T = 0, rate = 1, playing = false, live = false, lastFx:
 const speedo = h('b'), gear = h('span'), leanT = h('span'), hud = h('div', { class: 'hud' }, h('div', { class: 'big' }, speedo, h('small', {}, 'km/h')), h('div', { class: 'two' }, gear, leanT)), use = [0, 1].map(() => h('i')), grip = h('div', { class: 'grip' }, ...['Front grip', 'Rear grip'].map((t, i) => h('div', {}, h('span', {}, t), h('em', {}, use[i])))); hud.append(grip);
 const playB = h('button', { type: 'button', class: 'round', 'aria-label': 'Play', onclick: () => toggle() }), time = h('input', { type: 'range', min: '0', max: '1', step: '0.01', value: '0', 'aria-label': 'Position in the ride' }), clock = h('output');
 time.addEventListener('input', () => { if (live) return; playing = false; seek(Number(time.value)); icons(); });
-const cam = segmented<CamMode>('Camera', [['chase', 'Behind'], ['rider', 'Helmet'], ['roadside', 'Roadside'], ['drone', 'Above'], ['orbit', 'Free']], 'chase', (v) => setCam(v)), rates = segmented<string>('Playback speed', [['0.25', '¼×'], ['0.5', '½×'], ['1', '1×']], '1', (v) => (rate = Number(v))), who = segmented<Mode>('Who rides', [['auto', 'Computer'], ['assist', 'You, assisted'], ['raw', 'You, no help']], 'auto', (v) => { mode = v; begin(); canvas.focus(); });
-const hint = h('p', { class: 'hint', hidden: true }), dock = h('div', { class: 'dock' }, h('div', { class: 'line' }, h('button', { type: 'button', class: 'round', 'aria-label': 'Start again', title: 'Start again (R)', onclick: () => begin() }, icon('restart')), playB, time, clock, rates.el), h('div', { class: 'line' }, h('label', {}, 'View', cam.el), h('label', {}, 'Rider', who.el), h('button', { type: 'button', class: 'quiet round', title: 'Hide the side panels (H)', 'aria-label': 'Hide the side panels', onclick: () => panels() }, icon('panels'))));
-const loadT = h('p', { 'aria-live': 'polite' }), loadB = h('i'), loading = h('div', { class: 'loading', hidden: true }, h('div', {}, h('div', { class: 'brand' }, h('i', { class: 'post' }), 'Building the bend'), loadT, h('div', { class: 'bar' }, loadB))), credit = h('p', { class: 'credit' }), stage = h('main', { class: 'stage' }, canvas, hud, hint, dock, credit);
-const panel = new Panel(c, (w) => changed(w), { map: () => toMap(), flip: () => { flip = !flip; tele.forget(); build(); begin(); }, paint: (x) => { rig.colour(x); shards.paint.set(x); } }), tele = new Telemetry((t) => { if (live) return; playing = false; seek(t); icons(); }), picker = new Picker((la, lo, hint) => open(la, lo, hint)), ride = h('div', { class: 'ride', hidden: true }, panel.el, stage, tele.el); document.body.append(ride, picker.el, loading);
+const cam = segmented<CamMode>('Camera', [['chase', 'Behind'], ['rider', 'Helmet'], ['roadside', 'Roadside'], ['drone', 'Above'], ['orbit', 'Free'], ['replay', 'Replay']], 'chase', (v) => setCam(v)), rates = segmented<string>('Playback speed', [['0.25', '¼×'], ['0.5', '½×'], ['1', '1×']], '1', (v) => (rate = Number(v))), who = segmented<Mode>('Who rides', [['auto', 'Computer'], ['assist', 'You, assisted'], ['raw', 'You, no help']], 'auto', (v) => { mode = v; begin(); canvas.focus(); });
+const hint = h('p', { class: 'hint', hidden: true });
+const again = h('button', { type: 'button', class: 'round', 'aria-label': 'Start again', title: 'Start again (R)', onclick: () => begin() }, icon('restart'));
+const hideB = h('button', { type: 'button', class: 'round', 'aria-label': 'Hide the controls', title: 'Hide everything but the picture (H)', onclick: () => panels() }, icon('hide'));
+const how = segmented<Extent>('How much to ride', [['road', 'Whole road'], ['bend', 'Just the bend']], 'road', (v) => { extent = v; begin(); canvas.focus(); });
+/** What is played, and where in it. */
+const playline = h('div', { class: 'playline' }, again, playB, time, clock);
+/** Everything else in the dock. More choices and buttons (sound, sharing) go in here. Keep it the dock's last child. */
+const tools = h('div', { class: 'tools' }, menu('Speed', rates.el, 'speeds'), menu('View', cam.el, 'views', '123456'), menu('Rider', who.el, 'riders'), menu('Ride', how.el, 'extents'), hideB);
+/** An extra line at the top of the dock, for example with switches for the rider's own ride. */
+const extras = h('div', { class: 'extras slot' });
+const dock = h('div', { class: 'dock', role: 'group', 'aria-label': 'Ride controls' }, extras, playline, tools);
+/** Room for more under the speed and grip. */
+const cues = h('div', { class: 'cues slot' }); hud.append(cues);
+const loadT = h('p', { 'aria-live': 'polite' }), loadB = h('i'), loading = h('div', { class: 'loading', hidden: true }, h('div', {}, h('div', { class: 'brand' }, h('i', { class: 'post' }), 'Building the bend'), loadT, h('div', { class: 'bar' }, loadB))), credit = h('p', { class: 'credit' });
+const panel = new Panel(c, (w) => changed(w), { map: () => toMap(), flip: () => { flip = !flip; tele.forget(); build(); begin(); }, paint: (x) => { rig.colour(x); shards.paint.set(x); } }), tele = new Telemetry((t) => { if (live) return; playing = false; seek(t); icons(); }), picker = new Picker((la, lo, hint) => open(la, lo, hint));
+const ride = h('div', { class: 'ride', hidden: true }), card = new ResultCard({ again: () => { begin(); canvas.focus(); }, replay: () => { const v = cams?.mode ?? 'chase'; setCam('replay'); before = v; seek(0); playing = true; icons(); canvas.focus(); } });
+const layout = new RideScreen({ ride, canvas, hud, hint, dock, credit, time, settings: panel.el, data: tele, card, toMap: () => toMap(), hide: () => panels() }), stage = layout.el;
+document.body.append(ride, picker.el, loading);
+const building = new Building(loading, loadT, loadB);
+
+const coach = new Coach(view, () => { begin(); canvas.focus(); });
+coach.mount(stage, dock);
 
 const boot = () => (booted ??= (async () => { await view.init(); await rig.load(applyConditions(c)); rig.colour('#a3130f'); shards.paint.set('#a3130f'); view.root.add(rig.group, path.mesh, oldPath.mesh, scars.mesh, shards.mesh); view.scene.add(fx.mesh, rain.mesh); })());
-const icons = () => { playB.replaceChildren(icon(playing ? 'pause' : 'play')); playB.setAttribute('aria-label', playing ? 'Pause' : 'Play'); playB.disabled = live; time.disabled = live; }, setCam = (v: CamMode) => { cam.set(v); lines(v !== 'chase' && v !== 'rider'); if (cams) { cams.mode = v; cams.yaw = 0; cams.cut(); } }, panels = () => { ride.classList.toggle('bare'); fit(); };
+let dash: Dash | null = null; /** The view to go back to after the replay from the result card */ let before: CamMode | null = null;
+const icons = () => { playB.replaceChildren(icon(playing ? 'pause' : 'play')); playB.setAttribute('aria-label', playing ? 'Pause' : 'Play'); playB.disabled = live; time.disabled = live; }, setCam = (v: CamMode) => { before = null; cam.set(v); lines(v !== 'chase' && v !== 'rider'); if (cams) { cams.mode = v; cams.yaw = 0; cams.cut(); } }, panels = () => { ride.classList.toggle('bare'); fit(); };
 const fit = () => { const b = stage.getBoundingClientRect(); if (b.width > 10) view.size(Math.round(b.width), Math.round(b.height), dpr); }; let dpr = Math.min(devicePixelRatio, 1.5); new ResizeObserver(() => booted && place && fit()).observe(stage);
 
-async function open(la: number, lo: number, hint?: Hint) {
-  if (busy) return; busy = true; loading.hidden = false; const say = (t: string, f: number) => { loadT.textContent = t; loadB.style.transform = `scaleX(${f})`; }; say('Starting the graphics', 0.02);
+async function open(la: number, lo: number, hint?: Hint, linked?: Linked) {
+  if (busy) return; busy = true;
+  const say = building.start(la, lo, hint);
   try {
     const [p] = await Promise.all([loadPlace(la, lo, say, hint), boot()]); place = p; flip = false; c.surface = p.surface; c.traffic = p.traffic; c.patches = []; tele.forget(); ride.hidden = false; picker.close(); fit(); build(); await view.build(p, worldC(), say); cams = new Cameras(view.cam, (x, y) => view.ground.height(x, y)); cams.inside = walls(p); cams.mode = cam.el.querySelector<HTMLElement>('[aria-checked=true]')!.dataset.v as CamMode;
-    credit.textContent = p.credit.join(' · '); history.replaceState(null, '', `#${la.toFixed(5)},${lo.toFixed(5)}${hint ? `,${Math.round(hint.from * 57.2958)},${Math.round(hint.to * 57.2958)}` : ''}`); build(); begin(); canvas.focus();
-  } catch (e) { console.error(e); picker.open(); picker.say(/\.$/.test((e as Error).message) ? (e as Error).message : 'That bend could not be built. Try another one.', true); ride.hidden = true; place = null; } finally { busy = false; loading.hidden = true; }
+    bend = { lat: la, lon: lo, hint };
+    share.close();
+    if (linked) await restore(linked);
+    credit.textContent = p.credit.join(' · '); build(); await begin(); canvas.focus();
+    recent.add(p, la, lo, hint);
+  } catch (e) { console.error(e); picker.open(); picker.say(told(e), true); ride.hidden = true; place = null; } finally { busy = false; loading.hidden = true; }
+  address();
 }
+
+// ---- sharing: the address holds the bend and every setting that was changed
+let bend: Bend | null = null;
+const link = () => (bend && place && !busy && !ride.hidden ? writeLink({ ...bend, c, back: flip, paint: paintIn(panel.el), view: before ?? cams?.mode ?? 'chase', who: mode, extent }, place) : null);
+const address = keepAddress(link);
+const caption = () => { const k = sim!.corner, a = sim!.samples[between(sim!.samples, T).i]; return { place: place!.name, turn: `${Math.round(k.angle * 57.3)}° ${k.left ? 'left' : 'right'}, ${Math.round(k.radius)} m radius`, speed: a.v * 3.6, lean: a.lean * 57.3, credit: place!.credit.join(' · ') }; };
+const share = new Share({ canvas, link, caption, pause: (on) => { if (live && !touch.wait(on)) playing = !on; }, replay: () => { if (live || !sim?.samples.length) return 0; seek(0); playing = true; icons(); return end() / rate; }, playing: () => playing });
+dock.lastElementChild!.append(share.button); layout.over.append(share.el); // not in the dock, which fades out while a ride plays
+/** Puts back what a link holds, once its road is there. */
+async function restore(l: Linked) {
+  Object.assign(c, linkedConditions(l, place!)); flip = l.back; mode = l.who; who.set(mode); extent = l.extent; how.set(extent); setCam(l.view); pickPaint(panel.el, l.paint);
+  build(); await view.apply(worldC());
+}
+// a link pasted into the address of an open page, which may still be busy building another bend
+addEventListener('hashchange', () => { const l = readLink(location.hash), go = () => { if (busy) setTimeout(go, 200); else open(l!.lat, l!.lon, l!.hint, l!); }; if (l) go(); });
+
 function toMap() { ride.hidden = true; playing = false; live = false; picker.open(place ? [place.frame.lat, place.frame.lon] : undefined); history.replaceState(null, '', '#'); }
 
 /** The road as ridden: patches in the panel are measured from the start of the bend, the physics and the ground use road stations. */
@@ -56,25 +114,50 @@ const worldC = (): Conditions => ({ ...c, patches: patches(true) });
 let lookT = 0, rideT = 0;
 function changed(w: Change) { if (!place || busy) return; if (w === 'look' || w === 'both') { clearTimeout(lookT); lookT = window.setTimeout(() => place && view.apply(worldC()), 90); } if (w === 'ride' || w === 'both') { clearTimeout(rideT); rideT = window.setTimeout(() => begin(true), 60); } if (c.patches.some((p) => Number.isNaN(p.s))) { patches(false); } }
 
-/** Start a ride. The autopilot's whole ride is worked out at once and then played; your own is simulated as you go. */
-function begin(keep = false) {
-  if (!sim) return; const at = keep && !live && sim.samples.length && T < sim.samples[sim.samples.length - 1].t - 0.3 ? T : 0; sim.c = { ...c, patches: patches(false) }; sim.surface.c = sim.c; sim.mode = mode; sim.reset(); rig.setup(applyConditions(c)); live = mode !== 'auto'; T = 0; fx.clear(); lastFx = null;
-  if (!live) { let tail = 0; const cap = 60; while (sim.time < cap && tail < (sim.down ? 4.5 : 2.5)) { sim.tick(0.001); if (sim.finished) tail += 0.001; } T = Math.min(at, end()); path.set(sim.samples, view.ground.surface, sim.road); } else path.clear();
-  playing = true; hint.hidden = !live; hint.textContent = mode === 'assist' ? 'The rider balances. You set the speed and the line: W throttle, S brake, A and D move across the lane.' : 'A and D push the bars: press right to turn right. W throttle, S brake, Space rear brake, Q and E hang off.'; time.max = String(end()); icons(); report(); if (!keep) cams?.cut();
+/** Start a ride. The computer's is worked out beside the page and then played, and until it is ready the picture carries on with the old one. Your own is simulated as you go. */
+async function begin(keep = false) {
+  const S = sim; if (!S) return;
+  S.c = { ...c, patches: patches(false) }; S.surface.c = S.c; S.extent = extent; rides.on(S, view.ground); waiting = false;
+  if (mode !== 'auto') { rides.drop('ride'); have = ''; live = true; S.mode = mode; S.reset(); path.clear(); start(0, keep); return; }
+  if (live) { live = playing = false; have = ''; }
+  const key = JSON.stringify([S.c, extent]); if (key !== have || !S.samples.length) {
+    waiting = true; const ask = { c: S.c, extent }, r = await rides.ride('ride', ask).catch((e) => { console.error(e); return rideThrough(S, ask); });
+    if (!r || S !== sim || mode !== 'auto') return; // overtaken by a newer change
+    waiting = false;
+    const at = keep && S.samples.length && T < end() - 0.3 ? T : 0; S.adopt(r); have = key; path.set(S.samples, view.ground.surface, S.road); start(Math.min(at, end()), keep);
+  } else { rides.drop('ride'); start(0, keep); }
+}
+/** `have` tells which ride the samples hold, so starting it again needs no waiting. While `waiting`, the ride on screen is an old one and its end is no result. */
+const rides = new Rides(); let extent: Extent = 'road', have = '', waiting = false;
+function start(at: number, keep: boolean) {
+  if (before) setCam(before);
+  rig.setup(applyConditions(c)); T = at; fx.clear(); lastFx = null; playing = true; hint.hidden = !live; hint.textContent = mode === 'assist' ? 'The rider balances. You set the speed and the line: W throttle, S brake, A and D move across the lane.' : 'A and D push the bars: press right to turn right. W throttle, S brake, Space rear brake, Q and E hang off.'; time.max = String(end()); icons(); report(); if (!keep) cams?.cut();
+  coach.begin(sim!, mode, place!, flip);
+  if (live) hint.hidden = true; // the card before the ride shows the keys
+  touch.begin(sim!.input, mode); // after the coach: by touch the hint says how to set off
 }
 const end = () => sim?.samples.at(-1)?.t ?? 0;
 function describe() { const w = c.water ? `${c.water.toFixed(1)} mm water` : 'dry'; return `${c.cornerSpeed ? `${c.cornerSpeed} km/h` : 'rider’s speed'}, ${MATERIALS[c.surface].label.toLowerCase()}, ${w}, tyres ${c.tyreT} °C`; }
-function report() { if (!sim) return; tele.set(toRun(sim.samples, sim.corner.start, sim.corner.end, sim.road.ds, sim.outcome, sim.cause, !live || sim.finished, describe())); }
+function report() {
+  if (!sim) return; const run = toRun(sim.samples, sim.corner.start, sim.corner.end, sim.road.ds, sim.outcome, sim.cause, !live || sim.finished, describe());
+  if (sim.extent === 'road') run.road = overRoad(run, sim);
+  tele.set(run);
+}
 function seek(t: number) { T = Math.max(0, Math.min(end(), t)); fx.clear(); lastFx = null; cams?.cut(); }
 function toggle() { if (live) return; if (!playing && T >= end() - 0.02) seek(0); playing = !playing; icons(); }
 
 // ---- input
 const keys = new Set<string>(); let steer = 0; const typing = (e: Event) => /INPUT|SELECT|TEXTAREA/.test((e.target as HTMLElement).tagName) && (e.target as HTMLInputElement).type !== 'range' && (e.target as HTMLInputElement).type !== 'checkbox';
 addEventListener('keydown', (e) => { if (ride.hidden || typing(e) || e.metaKey || e.ctrlKey) return; const k = e.key.toLowerCase(); if (k === 'r') begin(); else if (k === 'h') panels(); else if (/^[1-5]$/.test(k)) setCam((['chase', 'rider', 'roadside', 'drone', 'orbit'] as CamMode[])[Number(k) - 1]); else if (k === ' ' && !live && (e.target as HTMLElement).tagName !== 'BUTTON') toggle(); else if (!live) return; if (live) { keys.add(k); if ((e.target as HTMLElement) !== canvas) canvas.focus(); } if (k === ' ' || k.startsWith('arrow')) e.preventDefault(); });
+addEventListener('keydown', (e) => { if (e.key === '6' && !ride.hidden && !typing(e) && !e.metaKey && !e.ctrlKey) setCam('replay'); });
 addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase())); addEventListener('blur', () => keys.clear());
 function read(dt: number) { const I = sim!.input, on = (...k: string[]) => k.some((x) => keys.has(x)), want = (on('d', 'arrowright') ? 1 : 0) - (on('a', 'arrowleft') ? 1 : 0); steer = keyPush(steer, want, dt); I.steer = steer; I.throttle = on('w', 'arrowup') ? 0.75 : sim!.time < 1 ? 0.12 : 0; I.brake = on('s', 'arrowdown') ? 0.55 : 0; I.rear = on(' ') ? 0.6 : 0; I.hang = (on('e') ? 1 : 0) - (on('q') ? 1 : 0); const g = navigator.getGamepads?.().find((x) => x && x.connected); if (g) { const x = g.axes[0] ?? 0, dz = Math.abs(x) < 0.08 ? 0 : (x - Math.sign(x) * 0.08) / 0.92; if (dz || Math.abs(g.axes[0]) > 0.08) I.steer = dz * (0.4 + 0.6 * Math.abs(dz)); I.throttle = Math.max(I.throttle, g.buttons[7]?.value ?? 0); I.brake = Math.max(I.brake, g.buttons[6]?.value ?? 0); I.rear = Math.max(I.rear, g.buttons[0]?.value ?? 0); } }
 let drag: [number, number] | null = null; canvas.addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); }); canvas.addEventListener('pointerup', () => (drag = null)); canvas.addEventListener('pointermove', (e) => { if (!drag || !cams) return; const dx = e.clientX - drag[0], dy = e.clientY - drag[1]; drag = [e.clientX, e.clientY]; if (cams.mode === 'orbit') { cams.orbit.a -= dx * 0.006; cams.orbit.e = Math.max(-0.05, Math.min(1.4, cams.orbit.e + dy * 0.005)); } else if (cams.mode === 'chase') cams.yaw -= dx * 0.006; });
 canvas.addEventListener('wheel', (e) => { if (cams?.mode === 'orbit') { cams.orbit.d = Math.max(2.4, Math.min(40, cams.orbit.d * Math.exp(e.deltaY * 0.001))); e.preventDefault(); } }, { passive: false }); canvas.addEventListener('dblclick', () => { if (cams) { cams.yaw = 0; cams.orbit = { a: 2.4, e: 0.22, d: 5.2 }; } });
+
+/** Holding a ride of your own at its start needs one moment of it to draw. */
+const hold = (on: boolean) => { if (on && sim && !sim.samples.length) sim.tick(0.001); playing = !on; icons(); };
+const touch = new Touch({ ride, stage, canvas, hint, views: cam.el, settings: panel.el.querySelector('.scroll')!, hold });
 
 // ---- every frame
 const P = new Float32Array(16), B = new Float32Array(51), Q = new Float32Array(PIECES.length * PN), W = new THREE.Vector3(); let look = 0;
@@ -84,6 +167,10 @@ function bitsAt(a: Sample, b: Sample, f: number) {
   if (!a.bits) return null; const y = b.bits ?? a.bits, x = a.bits; for (let o = 0; o < Q.length; o += PN) { const s = x[o + 3] * y[o + 3] + x[o + 4] * y[o + 4] + x[o + 5] * y[o + 5] + x[o + 6] * y[o + 6] < 0 ? -1 : 1; for (let k = 0; k < 7; k++) Q[o + k] = x[o + k] + (y[o + k] * (k > 2 ? s : 1) - x[o + k]) * f; Q[o + 7] = x[o + 7]; } return Q;
 }
 const FLANKS = PIECES.flatMap((p, i) => (p.name.startsWith('flank') ? [i] : []));
+const sound = new Sound(); dock.lastElementChild!.append(sound.el); if (import.meta.env.DEV) Object.assign(window, { sound });
+/** Sound follows the playhead, not the simulation. Called even when nothing is shown, so that it stops too. */
+let held = false; // the player is not ready yet, so their ride stands still
+const hear = (now: number) => sound.frame(now, ride.hidden || busy || !sim?.samples.length ? null : { take: sim, t: T, rate, playing: playing && !held, ear: view.cam.matrixWorld.elements });
 /** Throw up whatever the bike and rider disturb at sample `i`. `v` is the bike's velocity while it is still being ridden. */
 function stir(i: number, dt: number, v: THREE.Vector3 | null) {
   const S = sim!, a = S.samples[i], w = windXZ(), q = rig.k.P, split = a.bits && FLANKS.some((k) => a.bits![k * PN + 7]) && a.t > S.crashAt + 0.7, wheel = v && !a.pose[15] ? { x: q[18], y: q[19], z: q[20] - 0.3, vx: v.x, vy: v.y, loose: !S.surface.onRoad(q[18], q[19]) || c.surface === 'gravel' } : null; // the coolers sit behind the side panels
@@ -91,6 +178,9 @@ function stir(i: number, dt: number, v: THREE.Vector3 | null) {
 }
 function show(dt: number) {
   const S = sim!, sm = S.samples; if (!sm.length || !cams) return; const { i, f } = between(sm, T), a = sm[i], b = sm[Math.min(sm.length - 1, i + 1)], sg = a.pose[3] * b.pose[3] + a.pose[4] * b.pose[4] + a.pose[5] * b.pose[5] + a.pose[6] * b.pose[6] < 0 ? -1 : 1, mix = (x: number, y: number) => x + (y - x) * f; for (let k = 0; k < 16; k++) P[k] = mix(a.pose[k], b.pose[k] * (k > 2 && k < 7 ? sg : 1)); let body: Float32Array | null = null; if (b.body) { const from = a.body ?? b.body; for (let k = 0; k < 51; k++) B[k] = mix(from[k], b.body[k]); body = B; }
+  cams.film(S, T, live, calm.matches);
+  if (cams.mode === 'replay') lines(false);
+  (dash ??= new Dash(rig)).update(/rider|helmet/.test(cams.showing), a.v, a.rpm, a.gear, view.air.night, rig.glow);
   // look towards the road a second or so ahead
   const r = S.road, ahead = Math.max(1, Math.min(r.n - 2, Math.round((a.s + 6 + a.v * 1.1) / r.ds))), yaw = Math.atan2(2 * (P[3] * P[6] + P[4] * P[5]), 1 - 2 * (P[5] * P[5] + P[6] * P[6])), to = Math.atan2(r.y[ahead] - P[1], r.x[ahead] - P[0]), dl = Math.max(-0.75, Math.min(0.75, Math.atan2(Math.sin(to - yaw), Math.cos(to - yaw)))); look += (dl - look) * (lastFx ? 1 - Math.exp(-dt * 5) : 1);
   path.bright(0.75 / view.air.exposure); oldPath.bright(0.75 / view.air.exposure); rig.beamPower = (20000 * view.air.night ** 2) / view.air.exposure; rig.glow = Math.min(1, 1.6 / view.air.exposure); rig.wet.value = Math.min(1, c.water / 0.35); rig.set(P, body, look, a.brk, view.air.dark, bitsAt(a, b, f)); const h = b.t - a.t || 1, fall: Fall | null = a.pose[15] ? { t: T, vx: (b.pose[0] - a.pose[0]) / h, vy: (b.pose[1] - a.pose[1]) / h, shake: calm.matches ? 0 : shakeAt(S.wreck?.bursts ?? [], T), rider: body ? { x: B[0], y: B[1], z: B[2] } : null } : null; cams.update(rig, a.v, dt, fall); shards.update(S.wreck?.shards ?? null, T); scars.update(sm, T, (x, y) => view.ground.height(x, y), Math.min(1, c.water / 0.35)); rain.update(playing ? dt * rate : 0, view.cam.position, Math.max(0, Math.min(1, (c.water - 0.25) / 1.2)), windXZ(), 0.42 / view.air.exposure); view.follow(toWorld(rig.at.x, rig.at.y, rig.at.z, W)); const at = rig.at;
@@ -99,6 +189,7 @@ function show(dt: number) {
   else if (playing && dt > 0) stir(i, dt * rate, at.clone().sub(lastFx).divideScalar(dt * rate));
   lastFx = at.clone();
   if (live && !hint.hidden && S.outcome !== 'riding') hint.hidden = true;
+  touch.frame(live && !S.down);
   speedo.textContent = String(Math.round(a.v * 3.6)); gear.textContent = `Gear ${a.gear}`; const ld = Math.round(Math.abs(a.lean) * 57.3); leanT.textContent = ld < 2 ? 'Upright' : ld > 80 ? 'Down' : `${ld}° ${a.lean > 0 ? 'right' : 'left'}`; [a.useF, a.useR].forEach((u, k) => { use[k].style.transform = `scaleX(${Math.min(1, u)})`; use[k].classList.toggle('over', u > 0.95); }); tele.play(a.s - S.corner.start * r.ds); if (!time.matches(':active')) time.value = String(T); time.style.setProperty('--f', `${(T / Math.max(0.1, end())) * 100}%`); clock.textContent = `${T.toFixed(1)} s`;
 }
 const windXZ = () => { const a = (c.windFrom * Math.PI) / 180, w = c.windSpeed / 3.6; return { x: -Math.sin(a) * w, z: Math.cos(a) * w }; };
@@ -107,13 +198,26 @@ const lines = (on: boolean) => { path.show = oldPath.show = on; path.mesh.visibl
 /** Sharpness that proved too slow, and when it may be tried again. A 60 Hz screen never reports less than 16.7 ms, so anything that holds 60 counts as fast. */
 let last = 0, slow: number[] = [], rep = 0; const lid = { at: 2, until: 0, wait: 8000 };
 function frame(now: number) {
+  hear(now);
   const raw = (now - last) / 1000, dt = Math.min(0.06, raw); last = now; if (ride.hidden || !place || busy || !sim) return;
+  held = live && coach.wait(dt); const was = playing;
+  if (held) playing = false;
   if (playing) { if (live) { read(dt); if (!sim.finished || T < doneAt()) { sim.advance(dt * rate); T = Math.max(0, sim.time - 1 / 60); time.max = String(end()); } else { live = false; playing = false; path.set(sim.samples, view.ground.surface, sim.road); icons(); report(); } if ((rep += dt) > 0.25) { rep = 0; report(); } } else { T += dt * rate; if (T >= end()) { T = end(); playing = false; icons(); } } }
+  if (held) playing = was;
+  coach.frame(T, dt, live, rate);
   show(dt); view.render();
+  share.frame();
+  recent.pass(canvas, rig.at);
+  layout.update({ playing, live: live || waiting, t: T, sim });
+  path.upTo(layout.shown);
+  view.aside(...layout.middle(calm.matches));
   // trade sharpness for smoothness when the machine cannot keep up
   if (raw < 0.12 && !document.hidden) { slow.push(raw); if (slow.length === 50) { slow.sort((x, y) => x - y); const m = slow[25]; slow = []; if (now > lid.until) lid.at = 2; const nx = m > 0.0215 ? Math.max(0.75, dpr * 0.86) : m < 0.0175 ? Math.min(devicePixelRatio, lid.at, dpr * 1.08) : dpr; if (nx < dpr - 0.03) { lid.at = dpr * 0.95; lid.until = now + (lid.wait = Math.min(240000, lid.wait * 2)); } if (Math.abs(nx - dpr) > 0.03) { dpr = nx; fit(); } } }
 }
-const doneAt = () => { if (sim!.finished) fin ||= sim!.time; else fin = 0; return fin + (sim!.down ? 4.5 : 1.8); }; let fin = 0;
+const doneAt = () => { if (sim!.finished) fin ||= sim!.time; else fin = 0; return fin + (sim!.down ? 4.5 : Math.min(1.8, sim!.tail)); }; let fin = 0;
+if (!canDraw()) noGraphics();
+view.r.init().catch(noGraphics);
+boot().then(() => lighten(view), () => {});
 boot().then(() => view.r.setAnimationLoop(frame)).catch((e) => { picker.say('This browser cannot start 3D graphics (it needs WebGPU or WebGL 2).', true); console.error(e); });
-const from = location.hash.slice(1).split(',').map(Number); if ((from.length === 2 || from.length === 4) && from.every(Number.isFinite)) open(from[0], from[1], from.length === 4 ? { from: from[2] / 57.2958, to: from[3] / 57.2958 } : undefined); else picker.open();
-if (import.meta.env.DEV) Object.assign(window as any, { app: { view, picker, rig, c, tele, panel, setCam, begin, changed, seek, open, get sim() { return sim; }, get T() { return T; }, get dpr() { return dpr; }, pause: () => { playing = false; icons(); }, play: () => { playing = true; icons(); }, build, keep: () => (tele as any).keep.click(), mode: (m: Mode) => { who.set(m); mode = m; begin(); }, frame: () => { show(1 / 60); view.render(); }, /** Saves the ride on screen for tools/blender/film.py, for example app.film({ name: 'furka', from: 2, to: 8 }) */ film: async (o?: import('./render/film').FilmOptions) => { const was = playing; view.r.setAnimationLoop(null); cams?.cut(); try { return await (await import('./render/film')).film({ view, rig: rig.group, conditions: c, end: end(), at: (t, dt) => { playing = true; T = t; show(dt); } }, o); } finally { playing = was; view.r.setAnimationLoop(frame); } } } });
+const linked = readLink(location.hash); if (linked) open(linked.lat, linked.lon, linked.hint, linked); else picker.open();
+if (import.meta.env.DEV) Object.assign(window as any, { app: { view, picker, rig, c, tele, panel, setCam, begin, changed, seek, open, layout, get sim() { return sim; }, get T() { return T; }, get dpr() { return dpr; }, pause: () => { playing = false; icons(); }, play: () => { playing = true; icons(); }, build, coach, keep: () => (tele as any).keep.click(), mode: (m: Mode) => { who.set(m); mode = m; begin(); }, frame: () => { show(1 / 60); view.render(); }, /** Saves the ride on screen for tools/blender/film.py, for example app.film({ name: 'furka', from: 2, to: 8 }) */ film: async (o?: import('./render/film').FilmOptions) => { const was = playing; view.r.setAnimationLoop(null); cams?.cut(); try { return await (await import('./render/film')).film({ view, rig: rig.group, conditions: c, end: end(), at: (t, dt) => { playing = true; T = t; show(dt); } }, o); } finally { playing = was; view.r.setAnimationLoop(frame); } } } });
