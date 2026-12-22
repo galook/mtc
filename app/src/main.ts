@@ -4,6 +4,8 @@ import { h, icon, segmented } from './app/dom';
 import { Panel, type Change } from './app/panel';
 import { Picker } from './app/picker';
 import { Telemetry, toRun } from './app/telemetry';
+import { keepAddress, linkedConditions, readLink, writeLink, type Bend, type Linked } from './app/link';
+import { paintIn, pickPaint, Share } from './app/share';
 import { MATERIALS, defaults, type Conditions } from './physics/conditions';
 import { Cameras, type CamMode, type Fall } from './render/cameras';
 import { Effects } from './render/effects';
@@ -36,13 +38,33 @@ const boot = () => (booted ??= (async () => { await view.init(); await rig.load(
 const icons = () => { playB.replaceChildren(icon(playing ? 'pause' : 'play')); playB.setAttribute('aria-label', playing ? 'Pause' : 'Play'); playB.disabled = live; time.disabled = live; }, setCam = (v: CamMode) => { cam.set(v); lines(v !== 'chase' && v !== 'rider'); if (cams) { cams.mode = v; cams.yaw = 0; cams.cut(); } }, panels = () => { ride.classList.toggle('bare'); fit(); };
 const fit = () => { const b = stage.getBoundingClientRect(); if (b.width > 10) view.size(Math.round(b.width), Math.round(b.height), dpr); }; let dpr = Math.min(devicePixelRatio, 1.5); new ResizeObserver(() => booted && place && fit()).observe(stage);
 
-async function open(la: number, lo: number, hint?: Hint) {
+async function open(la: number, lo: number, hint?: Hint, linked?: Linked) {
   if (busy) return; busy = true; loading.hidden = false; const say = (t: string, f: number) => { loadT.textContent = t; loadB.style.transform = `scaleX(${f})`; }; say('Starting the graphics', 0.02);
   try {
     const [p] = await Promise.all([loadPlace(la, lo, say, hint), boot()]); place = p; flip = false; c.surface = p.surface; c.traffic = p.traffic; c.patches = []; tele.forget(); ride.hidden = false; picker.close(); fit(); build(); await view.build(p, worldC(), say); cams = new Cameras(view.cam, (x, y) => view.ground.height(x, y)); cams.inside = walls(p); cams.mode = cam.el.querySelector<HTMLElement>('[aria-checked=true]')!.dataset.v as CamMode;
-    credit.textContent = p.credit.join(' · '); history.replaceState(null, '', `#${la.toFixed(5)},${lo.toFixed(5)}${hint ? `,${Math.round(hint.from * 57.2958)},${Math.round(hint.to * 57.2958)}` : ''}`); build(); begin(); canvas.focus();
+    bend = { lat: la, lon: lo, hint };
+    share.close();
+    if (linked) await restore(linked);
+    credit.textContent = p.credit.join(' · '); build(); begin(); canvas.focus();
   } catch (e) { console.error(e); picker.open(); picker.say(/\.$/.test((e as Error).message) ? (e as Error).message : 'That bend could not be built. Try another one.', true); ride.hidden = true; place = null; } finally { busy = false; loading.hidden = true; }
+  address();
 }
+
+// ---- sharing: the address holds the bend and every setting that was changed
+let bend: Bend | null = null;
+const link = () => (bend && place && !busy && !ride.hidden ? writeLink({ ...bend, c, back: flip, paint: paintIn(panel.el), view: cams?.mode ?? 'chase', who: mode }, place) : null);
+const address = keepAddress(link);
+const caption = () => { const k = sim!.corner, a = sim!.samples[between(sim!.samples, T).i]; return { place: place!.name, turn: `${Math.round(k.angle * 57.3)}° ${k.left ? 'left' : 'right'}, ${Math.round(k.radius)} m radius`, speed: a.v * 3.6, lean: a.lean * 57.3, credit: place!.credit.join(' · ') }; };
+const share = new Share({ canvas, link, caption, pause: (on) => { if (live) playing = !on; }, replay: () => { if (live || !sim?.samples.length) return 0; seek(0); playing = true; icons(); return end() / rate; }, playing: () => playing });
+dock.lastElementChild!.append(share.button);
+dock.append(share.el);
+/** Puts back what a link holds, once its road is there. */
+async function restore(l: Linked) {
+  Object.assign(c, linkedConditions(l, place!)); flip = l.back; mode = l.who; who.set(mode); setCam(l.view); pickPaint(panel.el, l.paint);
+  build(); await view.apply(worldC());
+}
+addEventListener('hashchange', () => { const l = readLink(location.hash); if (l) open(l.lat, l.lon, l.hint, l); });
+
 function toMap() { ride.hidden = true; playing = false; live = false; picker.open(place ? [place.frame.lat, place.frame.lon] : undefined); history.replaceState(null, '', '#'); }
 
 /** The road as ridden: patches in the panel are measured from the start of the bend, the physics and the ground use road stations. */
@@ -110,10 +132,11 @@ function frame(now: number) {
   const raw = (now - last) / 1000, dt = Math.min(0.06, raw); last = now; if (ride.hidden || !place || busy || !sim) return;
   if (playing) { if (live) { read(dt); if (!sim.finished || T < doneAt()) { sim.advance(dt * rate); T = Math.max(0, sim.time - 1 / 60); time.max = String(end()); } else { live = false; playing = false; path.set(sim.samples, view.ground.surface, sim.road); icons(); report(); } if ((rep += dt) > 0.25) { rep = 0; report(); } } else { T += dt * rate; if (T >= end()) { T = end(); playing = false; icons(); } } }
   show(dt); view.render();
+  share.frame();
   // trade sharpness for smoothness when the machine cannot keep up
   if (raw < 0.12 && !document.hidden) { slow.push(raw); if (slow.length === 50) { slow.sort((x, y) => x - y); const m = slow[25]; slow = []; if (now > lid.until) lid.at = 2; const nx = m > 0.0215 ? Math.max(0.75, dpr * 0.86) : m < 0.0175 ? Math.min(devicePixelRatio, lid.at, dpr * 1.08) : dpr; if (nx < dpr - 0.03) { lid.at = dpr * 0.95; lid.until = now + (lid.wait = Math.min(240000, lid.wait * 2)); } if (Math.abs(nx - dpr) > 0.03) { dpr = nx; fit(); } } }
 }
 const doneAt = () => { if (sim!.finished) fin ||= sim!.time; else fin = 0; return fin + (sim!.down ? 4.5 : 1.8); }; let fin = 0;
 boot().then(() => view.r.setAnimationLoop(frame)).catch((e) => { picker.say('This browser cannot start 3D graphics (it needs WebGPU or WebGL 2).', true); console.error(e); });
-const from = location.hash.slice(1).split(',').map(Number); if ((from.length === 2 || from.length === 4) && from.every(Number.isFinite)) open(from[0], from[1], from.length === 4 ? { from: from[2] / 57.2958, to: from[3] / 57.2958 } : undefined); else picker.open();
+const linked = readLink(location.hash); if (linked) open(linked.lat, linked.lon, linked.hint, linked); else picker.open();
 if (import.meta.env.DEV) Object.assign(window as any, { app: { view, picker, rig, c, tele, panel, setCam, begin, changed, seek, open, get sim() { return sim; }, get T() { return T; }, get dpr() { return dpr; }, pause: () => { playing = false; icons(); }, play: () => { playing = true; icons(); }, build, keep: () => (tele as any).keep.click(), mode: (m: Mode) => { who.set(m); mode = m; begin(); }, frame: () => { show(1 / 60); view.render(); } } });

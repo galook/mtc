@@ -1,0 +1,4 @@
+.share { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 3; width: min(420px, 100%); max-height: calc(100dvh - 220px); overflow: auto; padding: 12px 16px 16px; border-radius: 16px; background: var(--deep); display: grid; gap: 12px; }
+.share .head .quiet { margin-right: -8px; } .share canvas { width: 100%; height: auto; max-height: 40dvh; object-fit: contain; display: block; border-radius: 8px; background: var(--card); }
+.copy { display: flex; gap: 8px; } .copy input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; font: inherit; font-size: 13px; color: var(--ink2); background: var(--card); border: 0; border-radius: 8px; text-overflow: ellipsis; }
+.line > .quiet ~ .quiet { margin-left: 0; }
