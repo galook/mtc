@@ -25,6 +25,8 @@
 .touches .ride:is([data-touch=ready], [data-touch=go]) :is(.dock, .bar-l, .bar-r) { display: none; } .touches .ride:is([data-touch=ready], [data-touch=go]) .foot { bottom: calc(240px + var(--sb)); }
 .touches .ride:is([data-touch=ready], [data-touch=go]) { --b: 160px; }
 html:not(.touches) .check.tilt, html:not(.touches) .check.tilt + .note { display: none; }
+/* a desktop browser has its own way to full screen */
+html:not(.touches, .small) .dock .full { display: none; }
 
 /* ---- the small screen */
 .small .over { inset: 0; } .small .top { inset: calc(12px + var(--st)) calc(12px + var(--sr)) auto calc(12px + var(--sl)); } .small kbd { display: none; }

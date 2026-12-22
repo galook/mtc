@@ -28,7 +28,7 @@ export function share(input: PlayerInput, thumbs: PlayerInput) {
 }
 
 const draw = (d: string) => s('svg', { viewBox: '0 0 24 24', width: 20, height: 20, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' }, s('path', { d }));
-const GROW = 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', EYE = 'M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z';
+const GROW = 'M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7', EYE = 'M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z';
 
 /** One thumb. The base comes to where the thumb lands, so nobody has to look for it, but never so close to an edge that the travel runs out. */
 class Thumb {
@@ -100,7 +100,7 @@ export class Touch {
     const body = h('div', { class: 'body' }, h('label', { class: 'row pick' }, h('span', {}, 'Picture detail'), pick), h('p', { class: 'note' }, 'Light downloads less and needs less memory. Changing it loads the page again.')), root = document.documentElement;
     if ('DeviceOrientationEvent' in window) body.append(h('label', { class: 'check tilt' }, this.tilt, 'Steer by tilting the phone'), this.tiltNote);
     if (document.fullscreenEnabled) {
-      const full = h('button', { type: 'button', class: 'round', onclick: () => { (document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen({ navigationUI: 'hide' })).catch(() => {}); } }, draw(GROW)), name = () => { const on = !!document.fullscreenElement; full.setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen'); full.setAttribute('aria-pressed', String(on)); }; name(); document.addEventListener('fullscreenchange', name);
+      const full = h('button', { type: 'button', class: 'round full', onclick: () => { (document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen({ navigationUI: 'hide' })).catch(() => {}); } }, draw(GROW)), name = () => { const on = !!document.fullscreenElement; full.setAttribute('aria-label', on ? 'Leave full screen' : 'Full screen'); full.setAttribute('aria-pressed', String(on)); }; name(); document.addEventListener('fullscreenchange', name);
       (p.ride.querySelector('.tools') ?? p.ride.querySelector('.dock'))?.append(full);
     } else if (/iPhone|iPod/.test(navigator.userAgent)) body.append(h('p', { class: 'note' }, 'For a full-screen picture on an iPhone, open the Share menu and choose Add to Home Screen.'));
     p.settings.append(h('details', {}, h('summary', {}, 'This device'), body));
