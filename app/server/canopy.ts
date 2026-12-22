@@ -17,6 +17,8 @@ type Grid = Float32Array;
 const merc = (lat: number, lon: number): [number, number] => [(lon * Math.PI * R) / 180, R * Math.asinh(Math.tan((lat * Math.PI) / 180))];
 const square = (w: Want) => { const [x, y] = merc(w.lat, w.lon), h = w.half / Math.cos((w.lat * Math.PI) / 180); return { x0: x - h, y0: y - h, x1: x + h, y1: y + h, step: (2 * h) / w.n }; };
 const get = async (url: string) => { const r = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(30000) }); if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status}`); return r; };
+/** These servers drop a connection now and then, so ask up to three times. */
+const patient = async <T>(f: () => Promise<T>): Promise<T> => { for (const wait of [400, 1500]) try { return await f(); } catch (e) { if (/no height data/.test(String((e as Error).message))) throw e; await new Promise((r) => setTimeout(r, wait)); } return f(); };
 const usable = (g: Grid) => { let ok = 0; for (let i = 0; i < g.length; i += 97) if (Number.isFinite(g[i]) && g[i] > -5 && g[i] < 80) ok++; return ok > (g.length / 97) * 0.9; };
 
 /** Czechia: ČÚZK surface model minus terrain model. */
@@ -74,7 +76,7 @@ const SOURCES: { id: string; credit: string; box: [number, number, number, numbe
   { id: 'world', credit: 'Tree heights: Meta and WRI, CC BY 4.0', box: [-60, -180, 80, 180], read: world },
 ];
 export async function canopy(w: Want): Promise<{ id: string; credit: string; data: Uint8Array; green: Uint8Array | null }> {
-  let why: unknown = null; for (const s of SOURCES) { if (w.lat < s.box[0] || w.lat > s.box[2] || w.lon < s.box[1] || w.lon > s.box[3]) continue; try { const green = s.green?.(w).catch(() => null), g = await s.read(w).catch(() => s.read(w)); /* these servers drop a connection now and then */ if (!usable(g)) continue; const v = await green; return { id: s.id, credit: s.credit, green: v ? Uint8Array.from(v, (q) => Math.max(0, Math.min(255, Math.round((q + 1) * 127.5)))) : null, data: Uint8Array.from(g, (v) => (v > 0 && v < 80 ? Math.min(255, Math.round(v / UNIT)) : 0)) }; } catch (e) { why = e; } }
+  let why: unknown = null; for (const s of SOURCES) { if (w.lat < s.box[0] || w.lat > s.box[2] || w.lon < s.box[1] || w.lon > s.box[3]) continue; try { const green = s.green?.(w).catch(() => null), g = await patient(() => s.read(w)); if (!usable(g)) continue; const v = await green; return { id: s.id, credit: s.credit, green: v ? Uint8Array.from(v, (q) => Math.max(0, Math.min(255, Math.round((q + 1) * 127.5)))) : null, data: Uint8Array.from(g, (v) => (v > 0 && v < 80 ? Math.min(255, Math.round(v / UNIT)) : 0)) }; } catch (e) { why = e; } }
   throw why ?? new Error('No tree heights for this spot.');
 }
 
