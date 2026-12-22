@@ -2,7 +2,8 @@
 export async function photograph(lat: number, lon: number, w: number, h: number) {
   const app = (window as any).app, view = app.view, busy = () => !(document.querySelector('.loading') as HTMLElement).hidden, bad = () => document.querySelector('.note.bad')?.textContent, rest = (ms: number) => new Promise((r) => setTimeout(r, ms));
   while (busy()) await rest(50); /* the bend in the page's address comes first */ if (!location.hash.startsWith(`#${lat.toFixed(5)},${lon.toFixed(5)}`) || !app.sim) await app.open(lat, lon);
-  const sim = app.sim; if (bad() || !sim) throw new Error(bad() ?? 'The bend was not built'); view.r.setAnimationLoop(null); app.pause();
+  for (let i = 0; i < 600 && app.sim && !app.sim.samples.length && !bad(); i++) await rest(50); // the ride may be worked out in the background
+  const sim = app.sim; if (bad() || !sim?.samples.length) throw new Error(bad() ?? 'The bend was not built'); view.r.setAnimationLoop(null); app.pause();
   const r = sim.road, c = sim.corner, ds = r.ds, mid = c.start + (c.end - c.start) * 0.45, at = sim.samples.reduce((a: any, b: any) => (Math.abs(b.s - mid * ds) < Math.abs(a.s - mid * ds) ? b : a));
   app.seek(at.t); view.size(w * 2, h * 2, 1); app.frame();
   const [bx, by, bz] = at.pose, height = (x: number, y: number) => view.ground.height(x, y), dem = view.place.dem, sun = view.air.dir, trees = view.spots, i0 = Math.round(mid), hdg = r.hdg[i0], FOV = 40, rad = Math.PI / 180, wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -25,7 +26,7 @@ export async function photograph(lat: number, lon: number, w: number, h: number)
     // towards the sun it is dark, and a bike coming at the camera from the side shows its lean
     const lit = Math.cos(yaw - Math.atan2(-sun.z, sun.x)), face = Math.cos(yaw - hdg), score = (seen / road.length) * 3 + (sky / 5) * 1.6 + (far / 5) * 1.6 - mess - Math.max(0, lit) * 1.1 - Math.abs(face + 0.7) * 1.7 - Math.abs(d - 9) * 0.06 - Math.abs(z - bz - 2.2) * 0.12; if (!best || score > best.score) best = { score, x, y, z, tx, ty, tz, d, up, seen: seen / road.length };
   }
-  if (!best) throw new Error('There is no clear spot to photograph it from'); const cam = view.cam; cam.fov = FOV; cam.updateProjectionMatrix(); cam.up.set(0, 1, 0); cam.position.set(best.x, best.z, -best.y); cam.lookAt(best.tx, best.tz, -best.ty);
+  if (!best) throw new Error('There is no clear spot to photograph it from'); const cam = view.cam; cam.fov = FOV; cam.clearViewOffset(); cam.updateProjectionMatrix(); cam.up.set(0, 1, 0); cam.position.set(best.x, best.z, -best.y); cam.lookAt(best.tx, best.tz, -best.ty);
   const o = document.createElement('canvas'), N = 32; o.width = w; o.height = h; const g = o.getContext('2d')!; g.imageSmoothingQuality = 'high';
   for (let i = 1; i <= N; i++) { await new Promise(requestAnimationFrame); view.render(); if (i === N) g.drawImage(view.canvas, 0, 0, w, h); } // the light settles over several frames
   return { url: o.toDataURL('image/webp', 0.8), credit: view.place.credit as string[], how: `${best.d} m away and ${best.up} m up, sees ${Math.round(best.seen * 100)}% of the turn` };
