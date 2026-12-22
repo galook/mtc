@@ -56,8 +56,8 @@ export class Cues {
     const z = Z[this.k], c = this.now, was = c.act, before = z && i < z.at + 2 / ds; c.zone = z ? this.k : -1; c.dist = Infinity; c.hard = 0;
     // braking for the next bend: from the braking point until the speed is there, less what the brakes still take off while a person reacts and the lever comes back
     if (before) {
-      const left = (brakePoint(this.line, z, v, ds) - i) * ds; c.dist = Math.max(0, left);
-      if (!this.braking && v > z.v + (this.done ? 2.2 : 0.8) && left <= v * REACT) this.braking = true;
+      const left = (brakePoint(this.line, z, v, ds) - i) * ds, fast = v > z.v + (this.done ? 2.2 : 0.8); if (fast) c.dist = Math.max(0, left);
+      if (!this.braking && fast && left <= v * REACT) this.braking = true;
       if (this.braking && v <= z.v + 0.25 + over) { this.braking = false; this.done = true; }
       if (this.braking) { c.act = 'brake'; c.to = z.v; c.dist = 0; c.hard = clamp((v * v - z.v * z.v) / (2 * Math.max(2, (z.at - i) * ds)) / (this.line.mu * 9.81), 0, 1); return c; }
       if (was === 'brake' || (was === 'ease' && slowing > 1)) { c.act = 'ease'; c.to = z.v; return c; }
