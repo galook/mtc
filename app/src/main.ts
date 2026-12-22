@@ -5,6 +5,7 @@ import { Panel, type Change } from './app/panel';
 import { Picker } from './app/picker';
 import { Telemetry, toRun } from './app/telemetry';
 import { MATERIALS, defaults, type Conditions } from './physics/conditions';
+import { Sound } from './audio/sound';
 import { Cameras, type CamMode, type Fall } from './render/cameras';
 import { Effects } from './render/effects';
 import { Rain } from './render/rain';
@@ -29,6 +30,8 @@ const playB = h('button', { type: 'button', class: 'round', 'aria-label': 'Play'
 time.addEventListener('input', () => { if (live) return; playing = false; seek(Number(time.value)); icons(); });
 const cam = segmented<CamMode>('Camera', [['chase', 'Behind'], ['rider', 'Helmet'], ['roadside', 'Roadside'], ['drone', 'Above'], ['orbit', 'Free']], 'chase', (v) => setCam(v)), rates = segmented<string>('Playback speed', [['0.25', '¼×'], ['0.5', '½×'], ['1', '1×']], '1', (v) => (rate = Number(v))), who = segmented<Mode>('Who rides', [['auto', 'Computer'], ['assist', 'You, assisted'], ['raw', 'You, no help']], 'auto', (v) => { mode = v; begin(); canvas.focus(); });
 const hint = h('p', { class: 'hint', hidden: true }), dock = h('div', { class: 'dock' }, h('div', { class: 'line' }, h('button', { type: 'button', class: 'round', 'aria-label': 'Start again', title: 'Start again (R)', onclick: () => begin() }, icon('restart')), playB, time, clock, rates.el), h('div', { class: 'line' }, h('label', {}, 'View', cam.el), h('label', {}, 'Rider', who.el), h('button', { type: 'button', class: 'quiet round', title: 'Hide the side panels (H)', 'aria-label': 'Hide the side panels', onclick: () => panels() }, icon('panels'))));
+const sound = new Sound();
+dock.lastElementChild!.append(sound.el);
 const loadT = h('p', { 'aria-live': 'polite' }), loadB = h('i'), loading = h('div', { class: 'loading', hidden: true }, h('div', {}, h('div', { class: 'brand' }, h('i', { class: 'post' }), 'Building the bend'), loadT, h('div', { class: 'bar' }, loadB))), credit = h('p', { class: 'credit' }), stage = h('main', { class: 'stage' }, canvas, hud, hint, dock, credit);
 const panel = new Panel(c, (w) => changed(w), { map: () => toMap(), flip: () => { flip = !flip; tele.forget(); build(); begin(); }, paint: (x) => { rig.colour(x); shards.paint.set(x); } }), tele = new Telemetry((t) => { if (live) return; playing = false; seek(t); icons(); }), picker = new Picker((la, lo, hint) => open(la, lo, hint)), ride = h('div', { class: 'ride', hidden: true }, panel.el, stage, tele.el); document.body.append(ride, picker.el, loading);
 
@@ -107,13 +110,17 @@ const lines = (on: boolean) => { path.show = oldPath.show = on; path.mesh.visibl
 /** Sharpness that proved too slow, and when it may be tried again. A 60 Hz screen never reports less than 16.7 ms, so anything that holds 60 counts as fast. */
 let last = 0, slow: number[] = [], rep = 0; const lid = { at: 2, until: 0, wait: 8000 };
 function frame(now: number) {
+  hear(now);
   const raw = (now - last) / 1000, dt = Math.min(0.06, raw); last = now; if (ride.hidden || !place || busy || !sim) return;
   if (playing) { if (live) { read(dt); if (!sim.finished || T < doneAt()) { sim.advance(dt * rate); T = Math.max(0, sim.time - 1 / 60); time.max = String(end()); } else { live = false; playing = false; path.set(sim.samples, view.ground.surface, sim.road); icons(); report(); } if ((rep += dt) > 0.25) { rep = 0; report(); } } else { T += dt * rate; if (T >= end()) { T = end(); playing = false; icons(); } } }
   show(dt); view.render();
   // trade sharpness for smoothness when the machine cannot keep up
   if (raw < 0.12 && !document.hidden) { slow.push(raw); if (slow.length === 50) { slow.sort((x, y) => x - y); const m = slow[25]; slow = []; if (now > lid.until) lid.at = 2; const nx = m > 0.0215 ? Math.max(0.75, dpr * 0.86) : m < 0.0175 ? Math.min(devicePixelRatio, lid.at, dpr * 1.08) : dpr; if (nx < dpr - 0.03) { lid.at = dpr * 0.95; lid.until = now + (lid.wait = Math.min(240000, lid.wait * 2)); } if (Math.abs(nx - dpr) > 0.03) { dpr = nx; fit(); } } }
 }
+/** Sound follows the playhead, not the simulation. Called even when nothing is shown, so that it stops too. */
+const hear = (now: number) => sound.frame(now, ride.hidden || busy || !sim?.samples.length ? null : { take: sim, t: T, rate, playing, ear: view.cam.matrixWorld.elements });
 const doneAt = () => { if (sim!.finished) fin ||= sim!.time; else fin = 0; return fin + (sim!.down ? 4.5 : 1.8); }; let fin = 0;
 boot().then(() => view.r.setAnimationLoop(frame)).catch((e) => { picker.say('This browser cannot start 3D graphics (it needs WebGPU or WebGL 2).', true); console.error(e); });
 const from = location.hash.slice(1).split(',').map(Number); if ((from.length === 2 || from.length === 4) && from.every(Number.isFinite)) open(from[0], from[1], from.length === 4 ? { from: from[2] / 57.2958, to: from[3] / 57.2958 } : undefined); else picker.open();
 if (import.meta.env.DEV) Object.assign(window as any, { app: { view, picker, rig, c, tele, panel, setCam, begin, changed, seek, open, get sim() { return sim; }, get T() { return T; }, get dpr() { return dpr; }, pause: () => { playing = false; icons(); }, play: () => { playing = true; icons(); }, build, keep: () => (tele as any).keep.click(), mode: (m: Mode) => { who.set(m); mode = m; begin(); }, frame: () => { show(1 / 60); view.render(); } } });
+if (import.meta.env.DEV) (window as any).app.sound = sound;

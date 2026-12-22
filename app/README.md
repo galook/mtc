@@ -13,8 +13,9 @@ Keys: W throttle, S brake, Space rear brake, A and D left and right, Q and E han
 
 - `src/physics` the bike, tyres, rider and falls. No graphics, runs in tests.
 - `src/world` turns map data and terrain into a road.
+- `src/audio` the sound, made from the recorded ride at the playhead. No recordings are used: engine, wind, tyres, scraping, crashes and rain are all synthesised.
 - `src/render` the 3D picture. `src/app` map, settings and charts.
 - `server/geo.ts` fetches and keeps road data for the page.
-- `tools/blender` builds the bike and rider models. `tools/roads.ts`, `tools/weather.ts` and `tools/keys.ts` ride every built-in bend.
+- `tools/blender` builds the bike and rider models. `tools/roads.ts`, `tools/weather.ts` and `tools/keys.ts` ride every built-in bend. `tools/sound.ts` writes the sound of typical rides as WAV files.
 
 It is a model, not a measurement. Do not use it to judge a safe speed on a real road.
