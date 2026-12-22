@@ -4,6 +4,8 @@ import { h, icon, segmented } from './app/dom';
 import { Panel, type Change } from './app/panel';
 import { Picker } from './app/picker';
 import { Telemetry, toRun } from './app/telemetry';
+import { canDraw, lighten, noGraphics } from './app/support';
+import { Touch } from './app/touch';
 import { MATERIALS, defaults, type Conditions } from './physics/conditions';
 import { Cameras, type CamMode, type Fall } from './render/cameras';
 import { Effects } from './render/effects';
@@ -61,6 +63,7 @@ function begin(keep = false) {
   if (!sim) return; const at = keep && !live && sim.samples.length && T < sim.samples[sim.samples.length - 1].t - 0.3 ? T : 0; sim.c = { ...c, patches: patches(false) }; sim.surface.c = sim.c; sim.mode = mode; sim.reset(); rig.setup(applyConditions(c)); live = mode !== 'auto'; T = 0; fx.clear(); lastFx = null;
   if (!live) { let tail = 0; const cap = 60; while (sim.time < cap && tail < (sim.down ? 4.5 : 2.5)) { sim.tick(0.001); if (sim.finished) tail += 0.001; } T = Math.min(at, end()); path.set(sim.samples, view.ground.surface, sim.road); } else path.clear();
   playing = true; hint.hidden = !live; hint.textContent = mode === 'assist' ? 'The rider balances. You set the speed and the line: W throttle, S brake, A and D move across the lane.' : 'A and D push the bars: press right to turn right. W throttle, S brake, Space rear brake, Q and E hang off.'; time.max = String(end()); icons(); report(); if (!keep) cams?.cut();
+  touch.begin(sim.input, mode);
 }
 const end = () => sim?.samples.at(-1)?.t ?? 0;
 function describe() { const w = c.water ? `${c.water.toFixed(1)} mm water` : 'dry'; return `${c.cornerSpeed ? `${c.cornerSpeed} km/h` : 'rider’s speed'}, ${MATERIALS[c.surface].label.toLowerCase()}, ${w}, tyres ${c.tyreT} °C`; }
@@ -75,6 +78,10 @@ addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase())); addEventList
 function read(dt: number) { const I = sim!.input, on = (...k: string[]) => k.some((x) => keys.has(x)), want = (on('d', 'arrowright') ? 1 : 0) - (on('a', 'arrowleft') ? 1 : 0); steer = keyPush(steer, want, dt); I.steer = steer; I.throttle = on('w', 'arrowup') ? 0.75 : sim!.time < 1 ? 0.12 : 0; I.brake = on('s', 'arrowdown') ? 0.55 : 0; I.rear = on(' ') ? 0.6 : 0; I.hang = (on('e') ? 1 : 0) - (on('q') ? 1 : 0); const g = navigator.getGamepads?.().find((x) => x && x.connected); if (g) { const x = g.axes[0] ?? 0, dz = Math.abs(x) < 0.08 ? 0 : (x - Math.sign(x) * 0.08) / 0.92; if (dz || Math.abs(g.axes[0]) > 0.08) I.steer = dz * (0.4 + 0.6 * Math.abs(dz)); I.throttle = Math.max(I.throttle, g.buttons[7]?.value ?? 0); I.brake = Math.max(I.brake, g.buttons[6]?.value ?? 0); I.rear = Math.max(I.rear, g.buttons[0]?.value ?? 0); } }
 let drag: [number, number] | null = null; canvas.addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); }); canvas.addEventListener('pointerup', () => (drag = null)); canvas.addEventListener('pointermove', (e) => { if (!drag || !cams) return; const dx = e.clientX - drag[0], dy = e.clientY - drag[1]; drag = [e.clientX, e.clientY]; if (cams.mode === 'orbit') { cams.orbit.a -= dx * 0.006; cams.orbit.e = Math.max(-0.05, Math.min(1.4, cams.orbit.e + dy * 0.005)); } else if (cams.mode === 'chase') cams.yaw -= dx * 0.006; });
 canvas.addEventListener('wheel', (e) => { if (cams?.mode === 'orbit') { cams.orbit.d = Math.max(2.4, Math.min(40, cams.orbit.d * Math.exp(e.deltaY * 0.001))); e.preventDefault(); } }, { passive: false }); canvas.addEventListener('dblclick', () => { if (cams) { cams.yaw = 0; cams.orbit = { a: 2.4, e: 0.22, d: 5.2 }; } });
+
+/** Holding a ride of your own at its start needs one moment of it to draw. */
+const hold = (on: boolean) => { if (on && sim && !sim.samples.length) sim.tick(0.001); playing = !on; icons(); };
+const touch = new Touch({ ride, stage, canvas, hint, views: cam.el, settings: panel.el.querySelector('.scroll')!, hold });
 
 // ---- every frame
 const P = new Float32Array(16), B = new Float32Array(51), Q = new Float32Array(PIECES.length * PN), W = new THREE.Vector3(); let look = 0;
@@ -99,6 +106,7 @@ function show(dt: number) {
   else if (playing && dt > 0) stir(i, dt * rate, at.clone().sub(lastFx).divideScalar(dt * rate));
   lastFx = at.clone();
   if (live && !hint.hidden && S.outcome !== 'riding') hint.hidden = true;
+  touch.frame(live && !S.down);
   speedo.textContent = String(Math.round(a.v * 3.6)); gear.textContent = `Gear ${a.gear}`; const ld = Math.round(Math.abs(a.lean) * 57.3); leanT.textContent = ld < 2 ? 'Upright' : ld > 80 ? 'Down' : `${ld}° ${a.lean > 0 ? 'right' : 'left'}`; [a.useF, a.useR].forEach((u, k) => { use[k].style.transform = `scaleX(${Math.min(1, u)})`; use[k].classList.toggle('over', u > 0.95); }); tele.play(a.s - S.corner.start * r.ds); if (!time.matches(':active')) time.value = String(T); time.style.setProperty('--f', `${(T / Math.max(0.1, end())) * 100}%`); clock.textContent = `${T.toFixed(1)} s`;
 }
 const windXZ = () => { const a = (c.windFrom * Math.PI) / 180, w = c.windSpeed / 3.6; return { x: -Math.sin(a) * w, z: Math.cos(a) * w }; };
@@ -114,6 +122,9 @@ function frame(now: number) {
   if (raw < 0.12 && !document.hidden) { slow.push(raw); if (slow.length === 50) { slow.sort((x, y) => x - y); const m = slow[25]; slow = []; if (now > lid.until) lid.at = 2; const nx = m > 0.0215 ? Math.max(0.75, dpr * 0.86) : m < 0.0175 ? Math.min(devicePixelRatio, lid.at, dpr * 1.08) : dpr; if (nx < dpr - 0.03) { lid.at = dpr * 0.95; lid.until = now + (lid.wait = Math.min(240000, lid.wait * 2)); } if (Math.abs(nx - dpr) > 0.03) { dpr = nx; fit(); } } }
 }
 const doneAt = () => { if (sim!.finished) fin ||= sim!.time; else fin = 0; return fin + (sim!.down ? 4.5 : 1.8); }; let fin = 0;
+if (!canDraw()) noGraphics();
+view.r.init().catch(noGraphics);
+boot().then(() => lighten(view), () => {});
 boot().then(() => view.r.setAnimationLoop(frame)).catch((e) => { picker.say('This browser cannot start 3D graphics (it needs WebGPU or WebGL 2).', true); console.error(e); });
 const from = location.hash.slice(1).split(',').map(Number); if ((from.length === 2 || from.length === 4) && from.every(Number.isFinite)) open(from[0], from[1], from.length === 4 ? { from: from[2] / 57.2958, to: from[3] / 57.2958 } : undefined); else picker.open();
 if (import.meta.env.DEV) Object.assign(window as any, { app: { view, picker, rig, c, tele, panel, setCam, begin, changed, seek, open, get sim() { return sim; }, get T() { return T; }, get dpr() { return dpr; }, pause: () => { playing = false; icons(); }, play: () => { playing = true; icons(); }, build, keep: () => (tele as any).keep.click(), mode: (m: Mode) => { who.set(m); mode = m; begin(); }, frame: () => { show(1 / 60); view.render(); } } });

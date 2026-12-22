@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { detail } from '../quality';
 
 /** Textures are computed here rather than downloaded, so they carry no licence and tile exactly. */
 const hash = (x: number, y: number, s: number) => { let h = (x * 374761393 + y * 668265263 + s * 2147483647) | 0; h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
@@ -77,4 +78,6 @@ export const facade = (seed: number) => canvasTex(256, 256, (g) => {
 });
 export const roofTile = (seed: number) => canvasTex(256, 256, (g) => { const R = rng(seed + 50), hue = [['120', '62', '44'], ['84', '80', '78'], ['104', '72', '52']][seed % 3].map(Number); for (let r = 0; r < 12; r++) for (let c = 0; c < 12; c++) { const k = 0.78 + R() * 0.34; g.fillStyle = `rgb(${hue.map((v) => (v * k) | 0)})`; g.fillRect(c * 21.4 + (r % 2) * 10.7 - 10, r * 21.4, 21, 20.6); g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(0, r * 21.4 + 19, 256, 2.4); } });
 export const chevron = () => canvasTex(256, 256, (g) => { g.fillStyle = '#f4f4f2'; g.fillRect(0, 0, 256, 256); g.fillStyle = '#c3161c'; g.beginPath(); g.moveTo(60, 18); g.lineTo(130, 18); g.lineTo(206, 128); g.lineTo(130, 238); g.lineTo(60, 238); g.lineTo(136, 128); g.fill(); g.strokeStyle = '#c3161c'; g.lineWidth = 10; g.strokeRect(5, 5, 246, 246); });
-export function orthoTexture(c: OffscreenCanvas): THREE.Texture { const t = new THREE.CanvasTexture(c as unknown as HTMLCanvasElement); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t; }
+/** The photo at a size this device can hold. The original stays as it is: the road's width was measured from it. */
+const fitted = (c: OffscreenCanvas) => { const k = detail.photo / Math.max(c.width, c.height); if (k >= 1) return c; const s = new OffscreenCanvas(Math.round(c.width * k), Math.round(c.height * k)), g = s.getContext('2d')!; g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, s.width, s.height); return s; };
+export function orthoTexture(full: OffscreenCanvas): THREE.Texture { const c = fitted(full), t = new THREE.CanvasTexture(c as unknown as HTMLCanvasElement); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; return t; }
