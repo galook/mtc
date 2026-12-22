@@ -5,7 +5,7 @@ import { nearest, type RoadPath } from '../world/road';
 import { direct, shotAt, Track, type Shot } from './director';
 import type { Rig } from './rig';
 import { Sight, type P3, type Tree } from './sight';
-import { fallen, tripods, type Coverage, type Moment } from './tripods';
+import { fallen, Posts, type Moment } from './tripods';
 import { toWorld } from './view';
 
 export type CamMode = 'chase' | 'rider' | 'roadside' | 'drone' | 'orbit' | 'replay';
@@ -23,7 +23,7 @@ export class Cameras {
   mode: CamMode = 'chase'; yaw = 0; orbit = { a: 2.4, e: 0.22, d: 5.2 };
   private init = false; private hdg = 0; private vz = 0; private at = new THREE.Vector3(); private near = 1; private leaf = 1; private roll = 0; private wide = 0; private face = 0; private lift = 0; private gaze = 0; private tilt = 0; private head = new THREE.Quaternion();
   private trees: Tree[] = []; private around: Tree[] | null = null; private near0 = new THREE.Vector3(1e9, 1e9, 0); private dodge = 0; private side2 = 0; private side3 = 1; private close = 1; private aim = 0;
-  private sight: Sight | null = null; private spots0: Tree[] = []; private road: RoadPath | null = null; private spots: Coverage | null = null; private bend = { start: 0, end: 0 };
+  private sight: Sight | null = null; private spots0: Tree[] = []; private road: RoadPath | null = null; private spots: Posts | null = null; private bend = { start: 0, end: 0 };
   // what is being played: where the bike is along the road, the fall if there is one, and the cut film
   private film_: { samples: Sample[]; n: number; fall: { from: number; at: P3 }[] | null; shots: Shot[] | null; track: Track | null; calm: boolean } | null = null; private T = 0; private station = -1; private shot: Shot | null = null; private stood: P3 | null = null;
   constructor(private cam: THREE.PerspectiveCamera, private height: (x: number, y: number) => number) {}
@@ -32,26 +32,28 @@ export class Cameras {
   place(r: RoadPath, start: number, end: number, spots: Tree[] = []) {
     this.trees = spots.filter((t) => t.r > 0.5); this.around = null; this.spots0 = spots; this.sight = null; this.road = r; this.bend = { start, end }; this.spots = null; this.film_ = null; this.station = -1;
   }
-  private get posts() { return (this.spots ??= tripods(this.road!, this.bend.start, this.bend.end, this.sight!)); }
+  private get posts() { return (this.spots ??= new Posts(this.road!, this.bend.start, this.bend.end, this.sight!)); }
   cut() { this.init = false; }
   /** The kind of picture on screen now, which in the replay is the shot that is running. */
   get showing(): string { return this.mode === 'replay' ? (this.shot?.kind ?? 'chase') : this.mode; }
 
   /** Say what is being played, before every update. `live` rides are still being ridden, so nothing about their future is known. */
   film(f: Film, T: number, live: boolean, calm: boolean) {
-    const sm = f.samples, n = live ? -1 : sm.length; if (!sm.length || !this.road) return; this.T = T; this.sight ??= new Sight(this.height, this.spots0, this.inside, f.solids); void this.posts; // worked out on the first picture of a bend, not when someone picks the view
+    const sm = f.samples, n = live ? -1 : sm.length; if (!sm.length || !this.road) return; this.T = T; this.sight ??= new Sight(this.height, this.spots0, this.inside, f.solids);
     if (!this.film_ || this.film_.samples !== sm || this.film_.n !== n || this.film_.calm !== calm) this.film_ = { samples: sm, n, fall: null, shots: null, track: null, calm };
     let a = 0, b = sm.length - 1; while (b - a > 1) { const m = (a + b) >> 1; if (sm[m].t <= T) a = m; else b = m; } const q = sm[a], down = f.crashAt > 0 && q.pose[15] > 0;
     if (!down) this.station = q.s / f.road.ds; else if (this.station < 0 || !this.init) this.station = (sm.find((p) => p.pose[15] > 0) ?? q).s / f.road.ds;
+    // the chosen bend is worked out on its first picture, not when someone picks the view, and the rest of the road a piece at a time
+    const D = f.road.ds, ahead = live ? this.station + 200 / D : sm[sm.length - 1].s / D; this.posts.ready(this.station, this.mode === 'roadside' ? ahead : this.station);
     if (this.mode === 'roadside' && f.crashAt > 0 && !this.film_.fall) this.film_.fall = this.after(f, live);
-    if (this.mode === 'replay' && !live && !this.film_.shots) { const d = direct(f, this.sight!, this.posts.pods, calm); this.film_.shots = d.shots; this.film_.track = d.track; }
+    if (this.mode === 'replay' && !live && !this.film_.shots) { const d = direct(f, this.sight!, this.posts.pods(sm[0].s / D, sm.reduce((m, p) => Math.max(m, p.s), 0) / D), calm); this.film_.shots = d.shots; this.film_.track = d.track; }
   }
   /** After a crash the bike leaves the road, so the tripod may have to move. While the ride is still going on nobody knows where the bike will stop, and its speed gives a guess. */
   private after(f: Film, live: boolean): { from: number; at: P3 }[] {
     const sm = f.samples, i = sm.findIndex((q) => q.pose[15] > 0), s = this.sight!; if (i < 0) return []; const now = this.leg(sm[i].s / f.road.ds); if (!live) return fallen((this.film_!.track ??= new Track(f, s)).moments(sm[i].t, sm[sm.length - 1].t), s, now);
     const a = sm[Math.max(0, i - 6)], b = sm[i], h = b.t - a.t || 1, vx = (b.pose[0] - a.pose[0]) / h, vy = (b.pose[1] - a.pose[1]) / h, v = Math.hypot(vx, vy), stop = v / 6, way: Moment[] = []; for (let t = 0; t < stop + 1.5; t += 0.2) { const u = Math.min(t, stop), k = u - (u * u) / (2 * stop || 1), x = b.pose[0] + vx * k, y = b.pose[1] + vy * k; way.push({ t: b.t + t, v: v * (1 - u / (stop || 1)), marks: [[x, y, s.ground(x, y) + 0.35]] }); } return fallen(way, s, now);
   }
-  private leg(i: number): P3 { const L = this.posts.legs; return (L.find((l) => i < l.to) ?? L[L.length - 1]).at; }
+  private leg(i: number): P3 { return this.posts.at(i); }
 
   /** After a crash among trees: how far to swing round, and whether to come closer, so that nothing stands between the camera and the bike or its rider. */
   private swing(at: THREE.Vector3, h: number, d: number, down: P3[]): number {
