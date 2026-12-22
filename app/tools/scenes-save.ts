@@ -1,0 +1,3 @@
+// bun tools/scenes-save.ts: waits for the page to send the surroundings of every built-in bend, see tools/scenes.ts, and writes them to tests/data/scenes.json.gz.
+import { writeFileSync } from 'node:fs'; import { createServer } from 'node:http'; import { gzipSync } from 'node:zlib';
+const out: string[] = []; createServer((q, r) => { const b: Buffer[] = []; q.on('data', (d) => b.push(d)); q.on('end', () => { r.end('ok'); const s = Buffer.concat(b).toString(); if (s !== 'END') { out.push(s); console.log(s.slice(0, 40), s.length); return; } writeFileSync(new URL('../tests/data/scenes.json.gz', import.meta.url), gzipSync(`[${out.join(',\n')}]`, { level: 9 })); console.log('saved', out.length); process.exit(0); }); }).listen(5399);
