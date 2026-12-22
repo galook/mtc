@@ -67,6 +67,18 @@ What it limits, in `server/limits.ts` unless noted:
 
 What it needs, measured on an M-series Mac: 475 MB of memory with two tree requests at work, so give it 1 GB. That was before Austria, the Netherlands and Spain were added. A first visit loads 28 MB of page, mostly surface photos, and 10 to 20 MB of map data for each bend. The server has no HTTPS of its own, and browsers only offer WebGPU and copying to the clipboard over HTTPS, so it needs a proxy in front that adds it.
 
+### mtc.aoo.cz
+
+Every push to `main` goes live there: `.github/workflows/deploy.yml` sends the commit to the server, which builds it in a folder of its own, switches over and restarts. A build that fails changes nothing, and when the new version does not answer it goes back to the one before. By hand, from any clone:
+
+    sha=$(git rev-parse main); git archive $sha | ssh stami3 /srv/mtc/bin/deploy $sha
+
+The files are in `deploy`. They were put on the server by hand, so a change to one of them has to be copied there again:
+
+- `deploy.sh` is `/srv/mtc/bin/deploy`. The key in the GitHub secret `DEPLOY_SSH_KEY` can start only this.
+- `mtc.service` is the systemd unit, with the settings from the table above. `journalctl -u mtc` shows what it says.
+- `mtc.aoo.cz.conf` and `mtc.aoo.cz-le-ssl.conf` are the Apache sites, `known_hosts` is how GitHub recognises the server.
+
 ### As a Cloudflare Worker
 
 Possible for everything except the tree heights. [Worker limits](https://developers.cloudflare.com/workers/platform/limits/) are 128 MB of memory, and on the free plan 10 ms of processor time and 50 outgoing requests for each request, on the paid plan 30 seconds and 10 000.

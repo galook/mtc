@@ -1,0 +1,35 @@
+[Unit]
+Description=Turn simulator, mtc.aoo.cz
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/srv/mtc/current/app
+# Its own Node 22, the system one is 18.
+ExecStart=/home/ubuntu/.local/opt/node22/bin/node --disable-warning=ExperimentalWarning server/serve.ts
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=5201
+Environment=CACHE_DIR=/srv/mtc/cache
+# Only Apache on this machine can reach the port, so the header can be believed.
+Environment=CLIENT_IP_HEADER=X-Forwarded-For
+Restart=always
+RestartSec=5
+MemoryMax=1500M
+
+# It is open to the internet: it may write its map data and see nothing of the home folder but Node.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/ubuntu/.local/opt/node22
+ReadWritePaths=/srv/mtc/cache
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

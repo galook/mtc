@@ -1,0 +1,27 @@
+# Every push to main goes live on https://mtc.aoo.cz. The server builds it, and goes back to the version before when the new one does not answer.
+name: Deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: deploy
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Send it to the server
+        shell: bash
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+        run: |
+          key=$RUNNER_TEMP/key
+          (umask 077; printf '%s\n' "$DEPLOY_SSH_KEY" > "$key")
+          git archive "$GITHUB_SHA" | ssh -i "$key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=deploy/known_hosts ubuntu@ssh.aoo.cz "$GITHUB_SHA"
