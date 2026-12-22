@@ -147,7 +147,8 @@ for k, l in H['trees'].items():
 P = arr(H['plants'], k=6)
 if len(P) and kit:
     r, turn, pick = rng.random(len(P)), rng.random(len(P)) * 6.2832, rng.integers(0, 60, len(P)); h, kind = P[:, 3], P[:, 5]; small = h < 11
-    for name, which, wide, tall in (('firs', (kind == 0) & small, h * 1.15 * (0.9 + r * 0.25), h), ('firs', (kind == 0) & ~small, h * 0.95 * (0.9 + r * 0.25), h), ('oaks', kind == 1, P[:, 4] * 3, h), ('scrubs', kind == 2, P[:, 4] * 2.3, h * 1.12)):
+    slim = np.clip(P[:, 4] / np.where(h < 4, 0.45 + h * 0.3, 1.3 + h * 0.13), 0.6, 1) # like slim() in src/world/crowns.ts
+    for name, which, wide, tall in (('firs', (kind == 0) & small, h * 1.15 * (0.9 + r * 0.25) * slim, h), ('firs', (kind == 0) & ~small, h * 0.95 * (0.9 + r * 0.25) * slim, h), ('oaks', kind == 1, P[:, 4] * 3, h), ('scrubs', kind == 2, P[:, 4] * 2.3, h * 1.12)):
         use = kit[name] if name != 'firs' else [kit[name][q] for q in ((0, 3) if which is not None and small[which].all() and which.any() else (1, 2, 4))]
         for j, o in enumerate(use): q = which & (pick % len(use) == j); scatter(f'{name}-{j}-{int(small[q].any()) if q.any() else 0}', o, P[q][:, :3], turn[q], np.stack([wide, wide, tall], 1)[q])
 

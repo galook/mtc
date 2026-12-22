@@ -1,4 +1,5 @@
 import type { Solid, Solids } from '../ride/solids';
+import { slim } from '../world/crowns';
 
 /** Works out what hides the bike from a camera: tree crowns, trunks, the ground and houses. No graphics, so tests can use it. */
 export interface Tree { x: number; y: number; /** Crown radius and height in metres */ r: number; h?: number; kind?: string }
@@ -9,10 +10,10 @@ export type P3 = [number, number, number];
 
 const CELL = 8, STEP = 2;
 /** How a tree is drawn, see plant() in plants.ts: where the leaves begin, and how wide they are at a share `f` of the height. */
-interface Crown { x: number; y: number; z: number; h: number; wide: number; low: number; trunk: number; cone: boolean; both: boolean; /** Widest the crown gets */ reach: number; mark: number }
+interface Crown { x: number; y: number; z: number; h: number; wide: number; /** Share of a free-standing conifer's width */ slim: number; low: number; trunk: number; cone: boolean; both: boolean; /** Widest the crown gets */ reach: number; mark: number }
 const across = (c: Crown, f: number): number => {
   if (f <= c.low || f >= 1) return 0;
-  const g = (f - c.low) / (1 - c.low), cone = c.h * (0.17 * (1 - g) ** 0.75 + 0.03), ball = c.wide * Math.sqrt(Math.max(0, 1 - (2 * g - 1) ** 2));
+  const g = (f - c.low) / (1 - c.low), cone = c.h * c.slim * (0.17 * (1 - g) ** 0.75 + 0.03), ball = c.wide * Math.sqrt(Math.max(0, 1 - (2 * g - 1) ** 2));
   return c.both ? Math.max(cone, ball) : c.cone ? cone : ball;
 };
 
@@ -22,7 +23,7 @@ export class Sight {
     if (solids) for (const s of solids.all()) if (s.what !== 'tree') for (const k of new Set([Math.floor(s.x0 / CELL) * 4096 + Math.floor(s.y0 / CELL), Math.floor(s.x1 / CELL) * 4096 + Math.floor(s.y1 / CELL)])) { const l = this.bars.get(k); if (l) l.push(s); else this.bars.set(k, [s]); }
     for (const t of trees) {
       const h = t.h ?? Math.max(3, t.r * 4), bush = t.kind === 'bush', cone = t.kind === 'conifer', both = !t.kind;
-      const c: Crown = { x: t.x, y: t.y, z: NaN, h: bush ? h * 1.1 : h, wide: t.r * (bush ? 1.4 : 1.3), low: bush ? 0 : cone || both ? 0.06 : 0.14, trunk: bush ? 0 : cone ? h * 0.015 : t.r * 0.066, cone, both, reach: 0, mark: 0 }, R = (c.reach = cone ? h * 0.2 : both ? Math.max(c.wide, h * 0.2) : c.wide);
+      const c: Crown = { x: t.x, y: t.y, z: NaN, h: bush ? h * 1.1 : h, wide: t.r * (bush ? 1.4 : 1.3), slim: slim(h, t.r), low: bush ? 0 : cone || both ? 0.06 : 0.14, trunk: bush ? 0 : cone ? h * 0.015 : t.r * 0.066, cone, both, reach: 0, mark: 0 }, R = (c.reach = cone ? h * 0.2 * c.slim : both ? Math.max(c.wide, h * 0.2 * c.slim) : c.wide);
       for (let i = Math.floor((t.x - R) / CELL); i <= Math.floor((t.x + R) / CELL); i++) for (let j = Math.floor((t.y - R) / CELL); j <= Math.floor((t.y + R) / CELL); j++) { const k = i * 4096 + j, l = this.grid.get(k); if (l) l.push(c); else this.grid.set(k, [c]); }
     }
   }

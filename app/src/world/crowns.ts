@@ -5,6 +5,8 @@ export interface Grid { n: number; half: number }
 
 /** The widest a crown of this height gets, and the usual one where a closed canopy hides the edges. */
 export const widest = (h: number) => (h < 4 ? 0.6 + h * 0.45 : Math.min(9, 1.6 + h * 0.3)), usual = (h: number) => (h < 4 ? 0.45 + h * 0.3 : 1.3 + h * 0.13);
+/** How wide a conifer is drawn, as a share of one standing free: trees in a wood have no room for wide boughs. tools/blender/film.py does the same. */
+export const slim = (h: number, r: number) => Math.min(1, Math.max(0.6, r / usual(h)));
 /** How far around a treetop no higher one may be. This and the two below were fitted to Brno's tree register and hold for Paris; tools/score.ts measures them. */
 const reach = (h: number) => 1 + 0.1 * h, EVEN = 2, /** Share of the usual radius below which a crown is only a sliver */ THIN = 0.6;
 
