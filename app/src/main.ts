@@ -114,10 +114,10 @@ const lines = (on: boolean) => { path.show = oldPath.show = on; path.mesh.visibl
 let last = 0, slow: number[] = [], rep = 0; const lid = { at: 2, until: 0, wait: 8000 };
 function frame(now: number) {
   const raw = (now - last) / 1000, dt = Math.min(0.06, raw); last = now; if (ride.hidden || !place || busy || !sim) return;
-  const held = live && coach.wait(dt);
+  const held = live && coach.wait(dt), was = playing;
   if (held) playing = false; // the player is not ready yet
   if (playing) { if (live) { read(dt); if (!sim.finished || T < doneAt()) { sim.advance(dt * rate); T = Math.max(0, sim.time - 1 / 60); time.max = String(end()); } else { live = false; playing = false; path.set(sim.samples, view.ground.surface, sim.road); icons(); report(); } if ((rep += dt) > 0.25) { rep = 0; report(); } } else { T += dt * rate; if (T >= end()) { T = end(); playing = false; icons(); } } }
-  if (held) playing = true;
+  if (held) playing = was;
   coach.frame(T, dt, live, rate);
   show(dt); view.render();
   // trade sharpness for smoothness when the machine cannot keep up
