@@ -38,7 +38,7 @@ export class Coach {
   }
   private get w(): Wants { return this.wants[this.mode === 'raw' ? 'raw' : 'assist']; }
   /** Puts everything where the ride screen has room for it. */
-  mount(stage: HTMLElement, dock: HTMLElement) { (stage.querySelector('.over') ?? stage).append(this.cue, this.card); const say = stage.querySelector('.result .say'); if (say) say.append(this.notes); else stage.append(this.notes); (dock.querySelector('.tools') ?? dock.lastElementChild!).append(this.switches); }
+  mount(stage: HTMLElement, dock: HTMLElement) { (stage.querySelector('.over') ?? stage).append(this.cue, this.card); (stage.querySelector('.result .notes') ?? stage).append(this.notes); (dock.querySelector('.tools') ?? dock.lastElementChild!).append(this.switches); }
   private want(o: Partial<Wants>) { Object.assign(this.w, o); try { store?.setItem(PREFS, JSON.stringify(this.wants)); } catch { /* works without */ } this.apply(); }
   private apply() {
     const S = this.sim, on = this.mode !== 'auto' && !!S, w = this.w; this.switches.hidden = !on; this.boxC.checked = w.cues; this.boxL.checked = w.line; const [, mine] = this.pick.el.children as any as HTMLButtonElement[]; mine.disabled = !this.best; mine.title = this.best ? '' : 'Finish this bend once to ride against yourself'; this.pick.set(this.chase); this.marks.group.visible = on && w.line;
@@ -60,12 +60,12 @@ export class Coach {
   go() { if (this.phase !== 'card') return; this.phase = 'count'; this.left = 2.1; this.paint(); }
   private paint() { this.card.classList.toggle('counting', this.phase === 'count'); put(this.count, this.phase === 'count' ? String(Math.max(1, Math.ceil(this.left / 0.7))) : ''); }
 
-  /** Before a ride: true while it has to stand still. */
+  /** Once per frame before a ride: true while it has to stand still. */
   wait(dt: number): boolean {
     if (this.phase === 'ride') return false; if (this.phase === 'card') { if (navigator.getGamepads?.().some((g) => g?.connected && g.buttons.some((b) => b.pressed))) this.go(); } else { this.left -= dt; this.paint(); if (this.left <= 0) { this.phase = 'ride'; this.card.hidden = true; } }
-    if (this.phase !== 'ride') this.frame(0, dt, true, 1); return this.phase !== 'ride';
+    return this.phase !== 'ride';
   }
-  /** Every frame: `t` is the moment on screen, `live` whether the player is riding now, `rate` the playback speed. */
+  /** Every frame, also while waiting: `t` is the moment on screen, `live` whether the player is riding now, `rate` the playback speed. */
   frame(t: number, dt: number, live: boolean, rate: number) {
     const S = this.sim; if (!S || this.mode === 'auto' || !S.samples.length) return; const riding = live && this.phase === 'ride' && !S.finished, sm = S.samples, a = sm[Math.min(sm.length - 1, Math.max(0, live ? sm.length - 1 : Math.round(t * 60)))], bright = 0.75 / this.view.air.exposure; this.marks.bright(bright); this.marks.done.value = a.s;
     if (this.chase === 'computer' && this.shadow) this.shadow.ride.ride(this.phase === 'ride' ? 2.5 : 7, t + 25);
