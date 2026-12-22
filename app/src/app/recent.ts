@@ -15,7 +15,7 @@ class Recent {
   constructor() { try { const l = JSON.parse(localStorage.getItem(KEY) ?? '[]'); if (Array.isArray(l)) this.list = l.filter((b) => Array.isArray(b?.line) && Number.isFinite(b.lat) && Number.isFinite(b.lon) && b.line[b.to * 2 + 1] !== undefined); } catch { /* nothing kept, or not allowed to look */ } }
   add(p: Place, lat: number, lon: number, hint?: Hint) {
     const seen: Ridden = { lat, lon, hint, name: p.name, surface: p.surface, ...outline(p.road, p.cornerAt) }, known = listed(seen), old = this.list.find((b) => same(b, seen));
-    if (known) seen.name = known.name; seen.shot = old?.shot; this.list = [seen, ...this.list.filter((b) => b !== old)].slice(0, KEEP); this.save();
+    seen.shot = old?.shot; this.list = [seen, ...this.list.filter((b) => b !== old)].slice(0, KEEP); this.save();
     this.now = known || seen.shot ? null : seen; this.apex = [p.road.x[p.cornerAt], p.road.y[p.cornerAt]];
   }
   /** Called after every drawn frame with where the bike is: keeps a picture when it first reaches the middle of the bend. */

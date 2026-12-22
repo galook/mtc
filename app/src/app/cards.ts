@@ -1,6 +1,6 @@
 import { isAt, sentence, shape, words, type Bend } from './bend';
 import { h, icon } from './dom';
-import { LISTED, picture } from './pictures';
+import { CREDIT, LISTED, picture } from './pictures';
 import './start.css';
 import { PASSES } from './places';
 import { listed, recent } from './recent';
@@ -23,20 +23,20 @@ export class Cards {
       });
       this.el.append(h('section', { class: 'pass' }, h('h2', {}, p.name, h('small', {}, p.where)), row));
     }
-    this.el.append(h('p', { class: 'note' }, 'Pictures are from this app. Roads © OpenStreetMap contributors (ODbL), terrain Mapterhorn, aerial photos swisstopo, basemap.at, IGN France, ČÚZK and Sentinel-2 cloudless by EOX.'));
+    this.el.append(h('p', { class: 'note' }, `Pictures are from this app. ${CREDIT}`));
     this.el.addEventListener('keydown', (e) => this.arrows(e)); this.refresh();
   }
   private card(b: Bend, label: string, src: string | undefined, title: string, facts: (string | undefined)[]): Card {
     const shot = h('span', { class: 'shot' }), go = h('span', { class: 'go' }, icon('play'), 'Ride'), drawn = () => { shot.classList.add('drawn'); shot.replaceChildren(shape(b, LARGE), go); };
     if (src) shot.append(h('img', { alt: '', loading: 'lazy', decoding: 'async', draggable: false, src, onerror: drawn }), shape(b, SMALL), go); else drawn();
-    const el = h('button', { type: 'button', class: 'card', onclick: () => (this.isChosen(b) ? this.on.ride(b) : this.on.pick(b, label)) }, shot, h('strong', {}, title), h('small', {}, facts.filter(Boolean).join(', ')));
+    const el = h('button', { type: 'button', class: 'card', onclick: () => (this.isChosen(b) ? this.on.ride(b) : this.on.pick(b, label)) }, shot, h('strong', {}, title), h('small', {}, facts.filter(Boolean).map((f) => f!.replaceAll(' ', '\u00a0')).join(', ')));
     const c = { b, el, label }; this.name(c); return c;
   }
   private isChosen(b: Bend) { const c = this.chosen; return !!c && isAt(b, c.lat, c.lon, c.hint); }
   private name(c: Card) { const on = this.isChosen(c.b); c.el.setAttribute('aria-label', `${on ? 'Ride ' : ''}${c.label}: ${sentence(c.b)}`); c.el.setAttribute('aria-current', String(on)); }
   /** Show the bends ridden lately, as they are now. */
   refresh() {
-    this.old = recent.list.map((b) => { const k = listed(b), w = words(b); return this.card(b, b.name, (k && picture(k.id)) ?? b.shot, b.name, [w.turn, `${w.radius} radius`]); }); this.ridden.hidden = !this.old.length;
+    this.old = recent.list.map((b) => { const k = listed(b), w = words(b), name = k?.name ?? b.name; return this.card(b, name, (k && picture(k.id)) ?? b.shot, name, [w.turn, `${w.radius} radius`]); }); this.ridden.hidden = !this.old.length;
     const clear = h('button', { type: 'button', class: 'quiet', 'aria-label': 'Clear the bends ridden lately', onclick: () => { recent.clear(); this.refresh(); this.listed[0]?.el.focus(); } }, 'Clear');
     this.ridden.replaceChildren(h('h2', {}, 'Ridden lately', clear), h('div', { class: 'bends' }, ...this.old.map((c) => c.el)));
   }

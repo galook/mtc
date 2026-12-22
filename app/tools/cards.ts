@@ -15,17 +15,17 @@ const outlines = async (list: { lat: number; lon: number }[]) => {
   await Promise.all([0, 1, 2].map(async () => { while (next < list.length) { const i = next++, b = list[i]; try { const p = await loadPlace(b.lat, b.lon, () => {}); out[i] = { surface: p.surface, ...outline(p.road, p.cornerAt) }; } catch (e) { out[i] = { error: String((e as Error).message) }; } } })); return out;
 };
 
-const page = await openPage(), pictures: [string, Buffer][] = [], credit = new Set<string>();
+const page = await openPage(), pictures: [string, Buffer][] = [], read = async (name: string) => JSON.parse(await readFile(new URL(name, OUT), 'utf8').catch(() => '[]')), credit = new Set<string>(await read('credits.json'));
 try {
   // any file of the app will do for this: no need to start the graphics
-  await page.go('/src/app/told.ts'); const old = JSON.parse(await readFile(new URL('shapes.json', OUT), 'utf8').catch(() => '[]')) as { id: string }[], made = await page.run<{ error?: string }[]>(`(${outlines})(${JSON.stringify(some)})`, 4);
+  await page.go('/src/app/told.ts'); const old: { id: string }[] = await read('shapes.json'), made = await page.run<{ error?: string }[]>(`(${outlines})(${JSON.stringify(some)})`, 4);
   const shapes = all.map((b) => { const i = some.indexOf(b), m = made[i]; if (m && !m.error) return { ...b, ...m }; if (m) { missed.push(b.name); console.log(`${b.name}: ${m.error}`); } return old.find((o) => o.id === b.id); }).filter(Boolean);
   if (!args.includes('--shapes')) {
     await page.go(`/#${some[0].lat},${some[0].lon}`); for (let i = 0; !(await page.run<boolean>('!!window.app')); i++) { if (i > 150) throw new Error('The app did not start'); await new Promise((r) => setTimeout(r, 200)); }
     for (const b of some) { const t = Date.now(); try { const p = await page.run<Awaited<ReturnType<typeof photograph>>>(`(${photograph})(${b.lat}, ${b.lon}, ${W}, ${H})`, 3), data = Buffer.from(p.url.split(',')[1], 'base64'); pictures.push([b.id, data]); for (const c of p.credit) credit.add(c); console.log(`${b.name}: ${p.how}, ${Math.round(data.length / 1024)} kB, ${((Date.now() - t) / 1000).toFixed(0)} s`); } catch (e) { missed.push(b.name); console.log(`${b.name}: ${(e as Error).message}`); } }
   }
   // written at the end, because a dev server that is running reloads its page for every new file
-  await writeFile(new URL('shapes.json', OUT), `[\n${shapes.map((b) => JSON.stringify(b)).join(',\n')}\n]\n`);
+  await writeFile(new URL('shapes.json', OUT), `[\n${shapes.map((b) => JSON.stringify(b)).join(',\n')}\n]\n`); if (pictures.length) await writeFile(new URL('credits.json', OUT), `${JSON.stringify([...credit].sort(), null, 2)}\n`);
 } finally { await page.close(); for (const [id, data] of pictures) await writeFile(new URL(`${id}.webp`, OUT), data); }
-console.log(`Shapes of ${some.length} bends${pictures.length ? `, ${pictures.length} pictures with ${Math.round(pictures.reduce((a, [, d]) => a + d.length, 0) / 1024)} kB in all. Credits: ${[...credit].join(' · ')}` : ''}.`);
+console.log(`Shapes of ${some.length} bends${pictures.length ? `, ${pictures.length} pictures with ${Math.round(pictures.reduce((a, [, d]) => a + d.length, 0) / 1024)} kB in all` : ''}.`);
 if (missed.length) { console.log(`Not made: ${missed.join(', ')}. What was there before stays, and a card without a picture shows its shape.`); process.exitCode = 1; }
