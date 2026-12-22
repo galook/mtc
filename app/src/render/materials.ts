@@ -11,20 +11,22 @@ export async function makeLib() { const [asphalt, cracked, setts, ground] = awai
 
 type V3 = ReturnType<typeof vec3>; type V2 = ReturnType<typeof vec2>; type F = ReturnType<typeof float>;
 const CHROMA = vec3(0.3, 0.55, 0.15);
+/** The haze below the plane turns what grows there teal in the photo. Leaves send back little blue and some red. */
+const leafy = (c: any) => vec3(max(c.r, c.g.mul(0.8)), c.g, min(c.b, c.g.mul(0.58)));
 /** One layer of the ground scans as a multiplier that averages one, and its normal with height in blue. */
-function layerOf(g: ScanStack, name: string) { const l = g.layer[name], at = (p: V2, k = 1) => (p as any).div(l.size * k); return { tint: (p: V2, k = 1) => (texture(g.color, at(p, k)) as any).depth(l.at).rgb.div(vec3(...l.mean)) as V3, plain: (p: V2, k = 1) => (texture(g.color, at(p, k)) as any).depth(l.at).rgb as V3, bump: (p: V2, k = 1) => (texture(g.normal, at(p, k)) as any).depth(l.at).rgb as V3 }; }
+function layerOf(g: ScanStack, name: string) { const l = g.layer[name], at = (p: V2, k = 1) => (p as any).div(l.size * k); return { /* mostly light and dark: a scan's own reds and blues, laid over the photo, show as pink and violet specks */ tint: (p: V2, k = 1) => { const t = (texture(g.color, at(p, k)) as any).depth(l.at).rgb.div(vec3(...l.mean)); return mix(vec3(dot(t, CHROMA)), t, 0.18) as unknown as V3; }, plain: (p: V2, k = 1) => (texture(g.color, at(p, k)) as any).depth(l.at).rgb as V3, bump: (p: V2, k = 1) => (texture(g.normal, at(p, k)) as any).depth(l.at).rgb as V3 }; }
 
 /** Terrain: aerial photo for colour, scanned turf, gravel, leaf litter and rock for what the photo cannot resolve. */
 export function groundMaterial(lib: Lib, photo: THREE.Texture, o: { detail: boolean; mask?: THREE.Texture; /** Red where the ground is paved, green where something grows */ kinds?: THREE.Texture }): THREE.MeshStandardNodeMaterial {
   const m = new THREE.MeshStandardNodeMaterial({ metalness: 0 }), p = positionGeometry.xy as unknown as V2, far = positionView.z.negate(), c0 = texture(photo, uv()).rgb;
-  if (!o.detail) { m.colorNode = Fn(() => { const c = max(c0, vec3(0.012, 0.014, 0.008)).toVar(); return vec4(mix(c, vec3(dot(c, CHROMA)), 0.08).mul(U.wet.mul(-0.3).add(1)), 1); })(); m.roughnessNode = float(0.96).sub(U.wet.mul(0.35)); return m; }
+  if (!o.detail) { m.colorNode = Fn(() => { const c = max(c0, vec3(0.012, 0.014, 0.008)).toVar(); c.assign(mix(c, leafy(c), smoothstep(0.09, 0.03, dot(c, CHROMA)).mul(0.75))); /* woods, dark and blue in the photo */ return vec4(mix(c, vec3(dot(c, CHROMA)), 0.08).mul(U.wet.mul(-0.3).add(1)), 1); })(); m.roughnessNode = float(0.96).sub(U.wet.mul(0.35)); return m; }
   const cl = texture(lib.clouds, p.div(37)), c2 = texture(lib.clouds, p.div(5.3)), turf = layerOf(lib.ground, 'turf'), mead = layerOf(lib.ground, 'meadow'), grav = layerOf(lib.ground, 'gravel'), lit = layerOf(lib.ground, 'litter'), rock = layerOf(lib.ground, 'rock');
   const q = vec2(p.x.mul(0.83).sub(p.y.mul(0.55)), p.x.mul(0.55).add(p.y.mul(0.83))) as unknown as V2, wall = vec2(p.x.add(p.y), positionGeometry.z.mul(1.2)) as unknown as V2;
   // what covers the ground here: green in the photo, under trees, or too steep for soil
   const what = o.kinds ? texture(o.kinds, uv()) : null, hard = (what ? smoothstep(0.35, 0.65, what.r) : float(0)) as F, veg = max(smoothstep(-0.012, 0.012, c0.g.sub(max(c0.r, c0.b)).add(c2.a.sub(0.5).mul(0.02))), what ? what.g.mul(0.9) : float(0)).mul(hard.oneMinus()), wood = o.mask ? smoothstep(0.25, 0.75, texture(o.mask, uv()).r.add(c2.r.sub(0.5).mul(0.5))) : float(0), steep = smoothstep(0.7, 0.5, normalWorldGeometry.y.add(c2.g.sub(0.5).mul(0.16))), pick = smoothstep(0.38, 0.62, cl.r);
   m.colorNode = Fn(() => {
-    const c = max(c0, vec3(0.012, 0.014, 0.008)).toVar(), lum = dot(c, CHROMA).toVar(); /* the photo burns out on pale stone, which no dry ground is */ const calm = float(1).div(max(lum.sub(0.2), 0).mul(2.6).add(1)); c.mulAssign(calm); lum.mulAssign(calm); c.assign(mix(c, vec3(lum), 0.08));
-    const green = mix(turf.tint(p), mead.tint(p), pick).mul(mix(vec3(1), mead.tint(q, 4.7), 0.45)), bare = grav.tint(p).mul(mix(vec3(1), grav.tint(q, 5.9), 0.4)), k = mix(mix(bare, green, veg), vec3(dot(grav.tint(q, 0.35), CHROMA)).mul(0.35).add(0.65), hard);
+    const c = max(c0, vec3(0.012, 0.014, 0.008)).toVar(), lum = dot(c, CHROMA).toVar(); /* the photo burns out on pale stone, which no dry ground is */ const calm = float(1).div(max(lum.sub(0.2), 0).mul(2.6).add(1)); c.mulAssign(calm); lum.mulAssign(calm); c.assign(mix(c, vec3(lum), 0.08)); c.assign(mix(c, leafy(c), veg.mul(0.65)));
+    const green = mix(turf.tint(p), mead.tint(p), pick).mul(mix(vec3(1), mead.tint(q, 4.7), 0.45)), bare = grav.tint(p).mul(mix(vec3(1), grav.tint(q, 5.9), 0.4)), k = mix(mix(bare, green, veg), vec3(dot(grav.tint(p), CHROMA)).mul(0.6).add(0.4), hard);
     const hue = mix(vec3(1), mix(vec3(1.06, 1, 0.9), vec3(0.95, 1.04, 0.86), cl.a), veg.mul(0.6)); c.assign(c.mul(k).mul(hue).mul(cl.g.mul(0.35).add(0.825)));
     // a photo from above shows the crowns, not the floor beneath them
     c.assign(mix(c, lit.plain(p).mul(1.15).mul(lit.tint(q, 3.1).mul(0.4).add(0.6)), wood.mul(hard.mul(-0.85).add(1)).mul(0.9)));
@@ -32,7 +34,7 @@ export function groundMaterial(lib: Lib, photo: THREE.Texture, o: { detail: bool
     return vec4(c.mul(U.wet.mul(-0.38).add(1)), 1);
   })();
   m.roughnessNode = float(0.96).sub(U.wet.mul(0.35));
-  m.normalNode = normalMap(Fn(() => { const n = mix(grav.bump(p), mix(turf.bump(p), mead.bump(p), pick), veg).toVar(); n.assign(mix(n, lit.bump(p), wood)); n.assign(mix(n, vec3(0.5, 0.5, 0.5), hard.mul(0.9))); n.assign(mix(n, rock.bump(wall), steep)); return vec3(n.xy, 1); })(), vec2(smoothstep(140, 4, far).mul(1.0))); return m;
+  m.normalNode = normalMap(Fn(() => { const n = mix(grav.bump(p), mix(turf.bump(p), mead.bump(p), pick), veg).toVar(); n.assign(mix(n, lit.bump(p), wood)); n.assign(mix(n, vec3(0.5, 0.5, 0.5), hard.mul(0.55))); n.assign(mix(n, rock.bump(wall), steep)); return vec3(n.xy, 1); })(), vec2(smoothstep(140, 4, far).mul(1.0))); return m;
 }
 
 /** Paved surface in road coordinates: uv.x is distance along the road, uv.y the offset to the left. */

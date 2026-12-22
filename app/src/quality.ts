@@ -26,5 +26,6 @@ export const detail = {
   /** Size of scans and of the pictures taken of trees, as a share of the full size */ scale: light ? 0.5 : 1,
   /** Longest side of an aerial photo on the graphics card [px] */ photo: light ? 2048 : 4096,
   /** Longest side of each shadow map [px] */ shadow: light ? 1024 : 2048,
+  /** Trees on the slopes further out: how far they go [m], most of them on a hectare, and how much wider each is drawn to make up for missing ones */ woods: light ? { reach: 900, most: 180, wide: 1.5 } : { reach: 1500, most: 550, wide: 1 },
   /** Share of the grass tufts beside the road */ grass: light ? 0.5 : 1,
 };

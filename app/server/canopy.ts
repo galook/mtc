@@ -1,4 +1,4 @@
-import { fromArrayBuffer, type GeoTIFFImage } from 'geotiff';
+import { fromArrayBuffer, type GeoTIFF, type GeoTIFFImage } from 'geotiff';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -22,6 +22,8 @@ const square = (w: Want) => { const [x, y] = merc(w.lat, w.lon), h = w.half / Ma
 const get = async (url: string) => { const r = await reach(url, 30000); if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status}`); return r; };
 /** These servers drop a connection now and then, so ask up to three times. */
 const patient = async <T>(f: () => Promise<T>): Promise<T> => { for (const wait of [400, 1500]) try { return await f(); } catch (e) { if (/no height data/.test(String((e as Error).message))) throw e; await new Promise((r) => setTimeout(r, wait)); } return f(); };
+/** A square of a few kilometres, read more coarsely */
+const far = (w: Want) => w.half > 600;
 /** Outside their country these services answer with gaps or with plain zeros. */
 const usable = (g: Grid) => { let ok = 0, some = 0; for (let i = 0; i < g.length; i += 97) if (Number.isFinite(g[i]) && g[i] > -5 && g[i] < TALL) { ok++; if (g[i]) some++; } return ok > (g.length / 97) * 0.9 && some > 0; };
 
@@ -36,15 +38,16 @@ async function france(w: Want): Promise<Grid> {
 }
 /** Swiss grid from WGS 84, swisstopo's approximation (about a metre). */
 function lv95(lat: number, lon: number): [number, number] { const p = (lat * 3600 - 169028.66) / 1e4, l = (lon * 3600 - 26782.5) / 1e4; return [2600072.37 + 211455.93 * l - 10938.51 * l * p - 0.36 * l * p * p - 44.54 * l ** 3, 1200147.07 + 308807.95 * p + 3745.25 * l * l + 76.63 * p * p - 194.56 * l * l * p + 119.79 * p ** 3]; }
-/** Reads the part of a tiled GeoTIFF that covers a box in its own coordinates. */
-async function part(im: GeoTIFFImage, x0: number, y0: number, x1: number, y1: number) { const [ox, oy] = im.getOrigin(), [rx, ry] = im.getResolution(), W = im.getWidth(), H = im.getHeight(), cl = (v: number, m: number) => Math.max(0, Math.min(m, v)), a = cl(Math.floor((x0 - ox) / rx), W), c = cl(Math.ceil((x1 - ox) / rx), W), b = cl(Math.floor((y1 - oy) / ry), H), d = cl(Math.ceil((y0 - oy) / ry), H); if (c <= a || d <= b) return null; const v = (await im.readRasters({ window: [a, b, c, d], interleave: true })) as unknown as ArrayLike<number>, w = c - a; return (x: number, y: number) => { const i = Math.floor((x - ox) / rx) - a, j = Math.floor((y - oy) / ry) - b; return i < 0 || j < 0 || i >= w || j >= d - b ? NaN : v[j * w + i]; }; }
+/** Reads the part of a tiled GeoTIFF that covers a box in its own coordinates. Big files carry smaller copies of themselves: with `step`, the smallest one is read whose cells are no larger than that. */
+async function part(file: GeoTIFF, x0: number, y0: number, x1: number, y1: number, step = 0) { const whole = await file.getImage(); let im: GeoTIFFImage = whole; if (step) for (let i = 1, k = await file.getImageCount(); i < k; i++) { const q = await file.getImage(i), r = q.getResolution(whole)[0]; if (r <= step * 1.01 && r > im.getResolution(whole)[0] * 1.01) im = q; }
+  const [ox, oy] = whole.getOrigin(), [rx, ry] = im.getResolution(whole), W = im.getWidth(), H = im.getHeight(), cl = (v: number, m: number) => Math.max(0, Math.min(m, v)), a = cl(Math.floor((x0 - ox) / rx), W), c = cl(Math.ceil((x1 - ox) / rx), W), b = cl(Math.floor((y1 - oy) / ry), H), d = cl(Math.ceil((y0 - oy) / ry), H); if (c <= a || d <= b) return null; const v = (await im.readRasters({ window: [a, b, c, d], interleave: true })) as unknown as ArrayLike<number>, w = c - a; return (x: number, y: number) => { const i = Math.floor((x - ox) / rx) - a, j = Math.floor((y - oy) / ry) - b; return i < 0 || j < 0 || i >= w || j >= d - b ? NaN : v[j * w + i]; }; }
 /** Switzerland: swissSURFACE3D minus swissALTI3D, newest flight of each square kilometre. */
 async function switzerland(w: Want): Promise<Grid> {
   const b = square(w), ll = latLon, [s, e0] = ll(b.x0, b.y0), [n, e1] = ll(b.x1, b.y1), corners = [[s, e0], [s, e1], [n, e0], [n, e1]].map(([p, l]) => lv95(p, l)), X0 = Math.min(...corners.map((c) => c[0])), X1 = Math.max(...corners.map((c) => c[0])), Y0 = Math.min(...corners.map((c) => c[1])), Y1 = Math.max(...corners.map((c) => c[1]));
   const model = async (name: string) => {
-    const j = (await (await get(`https://data.geo.admin.ch/api/stac/v1/collections/${name}/items?bbox=${e0},${s},${e1},${n}&limit=60`)).json()) as { features: { id: string; assets: Record<string, { href: string }> }[] }, best = new Map<string, { year: number; url: string }>();
+    const j = (await (await get(`https://data.geo.admin.ch/api/stac/v1/collections/${name}/items?bbox=${e0},${s},${e1},${n}&limit=100`)).json()) as { features: { id: string; assets: Record<string, { href: string }> }[] }, best = new Map<string, { year: number; url: string }>();
     for (const f of j.features) { const m = /_(\d{4})_(\d{4}-\d{4})/.exec(f.id), url = Object.values(f.assets).map((a) => a.href).find((h) => h.endsWith('.tif') && h.includes('_0.5_')); if (m && url && url.startsWith('https://data.geo.admin.ch/') && +m[1] > (best.get(m[2])?.year ?? 0)) best.set(m[2], { year: +m[1], url }); }
-    const at = new Map<string, (x: number, y: number) => number>(); await Promise.all([...best].map(async ([k, v]) => { const f = await part(await (await fromUrl(v.url)).getImage(), X0, Y0, X1, Y1); if (f) at.set(k, f); })); return (x: number, y: number) => at.get(`${Math.floor(x / 1000)}-${Math.floor(y / 1000)}`)?.(x, y) ?? NaN;
+    const at = new Map<string, (x: number, y: number) => number>(); await Promise.all([...best].map(async ([k, v]) => { const f = await part(await fromUrl(v.url), X0, Y0, X1, Y1, far(w) ? 2 : 0); if (f) at.set(k, f); })); return (x: number, y: number) => at.get(`${Math.floor(x / 1000)}-${Math.floor(y / 1000)}`)?.(x, y) ?? NaN;
   };
   const [top, low] = await Promise.all([model('ch.swisstopo.swisssurface3d-raster'), model('ch.swisstopo.swissalti3d')]), g = new Float32Array(w.n * w.n);
   for (let j = 0; j < w.n; j++) for (let i = 0; i < w.n; i++) { const [p, l] = ll(b.x0 + (i + 0.5) * b.step, b.y1 - (j + 0.5) * b.step), [x, y] = lv95(p, l); g[j * w.n + i] = top(x, y) - low(x, y); } return g;
@@ -59,7 +62,7 @@ const latLon = (x: number, y: number): [number, number] => [(Math.atan(Math.sinh
 async function austria(w: Want): Promise<Grid> {
   const b = square(w), P = 50000, at = (x: number, y: number) => laea(...latLon(x, y)), c = [at(b.x0, b.y0), at(b.x0, b.y1), at(b.x1, b.y0), at(b.x1, b.y1)], X = c.map((v) => v[0]), Y = c.map((v) => v[1]), x0 = Math.min(...X) - 2, x1 = Math.max(...X) + 2, y0 = Math.min(...Y) - 2, y1 = Math.max(...Y) + 2;
   const model = async (k: string) => {
-    const got = new Map<string, (x: number, y: number) => number>(), jobs: Promise<void>[] = []; for (let N = Math.floor(y0 / P); N <= Math.floor(y1 / P); N++) for (let E = Math.floor(x0 / P); E <= Math.floor(x1 / P); E++) jobs.push((async () => { const url = `https://data.bev.gv.at/download/ALS/${k}/20250915/ALS_${k}_CRS3035RES50000mN${N * P}E${E * P}.tif`, h = await reach(url, 20000, { method: 'HEAD' }); if (h.status === 404) return; if (!h.ok) throw new Error(`data.bev.gv.at answered ${h.status}`); const f = await part(await (await fromUrl(url)).getImage(), x0, y0, x1, y1); if (f) got.set(`${N}/${E}`, f); })());
+    const got = new Map<string, (x: number, y: number) => number>(), jobs: Promise<void>[] = []; for (let N = Math.floor(y0 / P); N <= Math.floor(y1 / P); N++) for (let E = Math.floor(x0 / P); E <= Math.floor(x1 / P); E++) jobs.push((async () => { const url = `https://data.bev.gv.at/download/ALS/${k}/20250915/ALS_${k}_CRS3035RES50000mN${N * P}E${E * P}.tif`, h = await reach(url, 20000, { method: 'HEAD' }); if (h.status === 404) return; if (!h.ok) throw new Error(`data.bev.gv.at answered ${h.status}`); const f = await part(await fromUrl(url), x0, y0, x1, y1); if (f) got.set(`${N}/${E}`, f); })());
     await Promise.all(jobs); if (!got.size) throw new Error('no height data here'); return (x: number, y: number) => got.get(`${Math.floor(y / P)}/${Math.floor(x / P)}`)?.(x, y) ?? NaN;
   };
   const [top, low] = await Promise.all([model('DSM'), model('DTM')]), g = new Float32Array(w.n * w.n);
@@ -81,9 +84,9 @@ async function netherlands(w: Want): Promise<Grid> { const u = 'https://service.
 async function spain(w: Want): Promise<Grid> { const u = 'https://wcs-mds.idee.es/mds', [e, v] = await Promise.all([coverage(w, u, 'mdsn_e025'), coverage(w, u, 'mdsn_v025')]); return e.map((q, i) => Math.max(q || 0, v[i] || 0)); }
 /** Anywhere: canopy height estimated from satellite photos, by Meta and the World Resources Institute (CC BY 4.0). */
 async function world(w: Want): Promise<Grid> {
-  const b = square(w), side = (2 * Math.PI * R) / 2 ** 9, tile = (x: number, y: number) => [Math.floor((x + Math.PI * R) / side), Math.floor((Math.PI * R - y) / side)], [a0, b1] = tile(b.x0, b.y0), [a1, b0] = tile(b.x1, b.y1), g = new Float32Array(w.n * w.n);
+  /* the second edition has smaller copies inside, which a wide square needs; the trees near the road were fitted to the first */ const wide = far(w), deep = wide ? 10 : 9, files = wide ? 'v2/global/dinov3_global_chm_v2_ml3' : 'v1/alsgedi_global_v6_float', b = square(w), side = (2 * Math.PI * R) / 2 ** deep, tile = (x: number, y: number) => [Math.floor((x + Math.PI * R) / side), Math.floor((Math.PI * R - y) / side)], [a0, b1] = tile(b.x0, b.y0), [a1, b0] = tile(b.x1, b.y1), g = new Float32Array(w.n * w.n);
   for (let ty = b0; ty <= b1; ty++) for (let tx = a0; tx <= a1; tx++) {
-    let q = ''; for (let i = 8; i >= 0; i--) q += ((tx >> i) & 1) + 2 * ((ty >> i) & 1); const f = await part(await (await fromUrl(`https://dataforgood-fb-data.s3.amazonaws.com/forests/v1/alsgedi_global_v6_float/chm/${q}.tif`)).getImage(), b.x0, b.y0, b.x1, b.y1); if (!f) continue;
+    let q = ''; for (let i = deep - 1; i >= 0; i--) q += ((tx >> i) & 1) + 2 * ((ty >> i) & 1); const f = await part(await fromUrl(`https://dataforgood-fb-data.s3.amazonaws.com/forests/${files}/chm/${q}.tif`), b.x0, b.y0, b.x1, b.y1, wide ? b.step : 0); if (!f) continue;
     for (let j = 0; j < w.n; j++) for (let i = 0; i < w.n; i++) { const v = f(b.x0 + (i + 0.5) * b.step, b.y1 - (j + 0.5) * b.step); if (v === v) g[j * w.n + i] = v >= 255 ? 0 : v; }
   } return g;
 }
@@ -116,18 +119,18 @@ async function greenCz(w: Want): Promise<Grid | null> {
 async function greenNl(w: Want): Promise<Grid | null> { const b = square(w); return greenness(w, `https://service.pdok.nl/hwh/luchtfotocir/wms/v1_0?service=WMS&request=GetMap&version=1.3.0&layers=Actueel_ortho25IR&styles=&crs=EPSG:3857&bbox=${b.x0},${b.y0},${b.x1},${b.y1}&width=${PHOTO}&height=${PHOTO}&format=image/jpeg`); }
 async function greenFr(w: Want): Promise<Grid | null> { const b = square(w); return greenness(w, `https://data.geopf.fr/wms-r/wms?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=ORTHOIMAGERY.ORTHOPHOTOS.IRC&STYLES=&CRS=EPSG:3857&BBOX=${b.x0},${b.y0},${b.x1},${b.y1}&WIDTH=${PHOTO}&HEIGHT=${PHOTO}&FORMAT=image/tiff`); }
 
-const SOURCES: { id: string; credit: string; box: [number, number, number, number]; read: (w: Want) => Promise<Grid>; green?: (w: Want) => Promise<Grid | null>; /** Can also read a few kilometres at once */ wide?: boolean }[] = [
+const SOURCES: { id: string; credit: string; box: [number, number, number, number]; read: (w: Want) => Promise<Grid>; green?: (w: Want) => Promise<Grid | null> }[] = [
   { id: 'ch', credit: 'Tree and building heights: swisstopo', box: [45.8, 5.9, 47.9, 10.6], read: switzerland },
-  { id: 'cz', credit: 'Tree and building heights: ČÚZK, CC BY 4.0', box: [48.5, 12, 51.1, 18.9], read: czechia, green: greenCz, wide: true },
-  { id: 'fr', credit: 'Tree and building heights: IGN LiDAR HD', box: [41.3, -5.3, 51.2, 9.7], read: france, green: greenFr, wide: true },
-  { id: 'at', credit: 'Tree and building heights: BEV, CC BY 4.0', box: [46.3, 9.5, 49.1, 17.2], read: austria, wide: true },
-  { id: 'nl', credit: 'Tree and building heights: AHN, CC0', box: [50.7, 3.2, 53.7, 7.3], read: netherlands, green: greenNl, wide: true },
-  { id: 'es', credit: 'Tree and building heights: PNOA-LiDAR, IGN España, CC BY 4.0', box: [27.5, -18.3, 43.9, 4.4], read: spain, wide: true },
+  { id: 'cz', credit: 'Tree and building heights: ČÚZK, CC BY 4.0', box: [48.5, 12, 51.1, 18.9], read: czechia, green: greenCz },
+  { id: 'fr', credit: 'Tree and building heights: IGN LiDAR HD', box: [41.3, -5.3, 51.2, 9.7], read: france, green: greenFr },
+  { id: 'at', credit: 'Tree and building heights: BEV, CC BY 4.0', box: [46.3, 9.5, 49.1, 17.2], read: austria },
+  { id: 'nl', credit: 'Tree and building heights: AHN, CC0', box: [50.7, 3.2, 53.7, 7.3], read: netherlands, green: greenNl },
+  { id: 'es', credit: 'Tree and building heights: PNOA-LiDAR, IGN España, CC BY 4.0', box: [27.5, -18.3, 43.9, 4.4], read: spain },
   { id: 'world', credit: 'Tree heights: Meta and WRI, CC BY 4.0', box: [-60, -180, 80, 180], read: world },
 ];
 export interface Heights { id: string; credit: string; data: Uint8Array; green: Uint8Array | null }
 export async function canopy(w: Want): Promise<Heights> {
-  const far = w.half > 600; let why: unknown = null; for (const s of SOURCES) { if ((far && !s.wide) || w.lat < s.box[0] || w.lat > s.box[2] || w.lon < s.box[1] || w.lon > s.box[3]) continue; try { const green = far ? null : s.green?.(w).catch(() => null), g = await patient(() => s.read(w)); if (!usable(g)) continue; const v = await green; return { id: s.id, credit: s.credit, green: v ? Uint8Array.from(v, (q) => Math.max(0, Math.min(255, Math.round((q + 1) * 127.5)))) : null, data: new Uint8Array(Uint16Array.from(g, (v) => (v > 0 && v < TALL ? Math.round(v / UNIT) : 0)).buffer) }; } catch (e) { why = e; } }
+  let why: unknown = null; for (const s of SOURCES) { if (w.lat < s.box[0] || w.lat > s.box[2] || w.lon < s.box[1] || w.lon > s.box[3]) continue; try { const green = far(w) ? null : s.green?.(w).catch(() => null), g = await patient(() => s.read(w)); if (!usable(g)) continue; const v = await green; return { id: s.id, credit: s.credit, green: v ? Uint8Array.from(v, (q) => Math.max(0, Math.min(255, Math.round((q + 1) * 127.5)))) : null, data: new Uint8Array(Uint16Array.from(g, (v) => (v > 0 && v < TALL ? Math.round(v / UNIT) : 0)).buffer) }; } catch (e) { why = e; } }
   throw why ?? new Error('No tree heights for this spot.');
 }
 

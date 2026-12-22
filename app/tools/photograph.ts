@@ -3,7 +3,7 @@ export async function photograph(lat: number, lon: number, w: number, h: number)
   const app = (window as any).app, view = app.view, busy = () => !(document.querySelector('.loading') as HTMLElement).hidden, bad = () => document.querySelector('.note.bad')?.textContent, rest = (ms: number) => new Promise((r) => setTimeout(r, ms));
   while (busy()) await rest(50); /* the bend in the page's address comes first */ if (!location.hash.startsWith(`#${lat.toFixed(5)},${lon.toFixed(5)}`) || !app.sim) await app.open(lat, lon);
   for (let i = 0; i < 600 && app.sim && !app.sim.samples.length && !bad(); i++) await rest(50); // the ride may be worked out in the background
-  const sim = app.sim; if (bad() || !sim?.samples.length) throw new Error(bad() ?? 'The bend was not built'); view.r.setAnimationLoop(null); app.pause();
+  await view.whole; /* the trees on the slopes come last */ const sim = app.sim; if (bad() || !sim?.samples.length) throw new Error(bad() ?? 'The bend was not built'); view.r.setAnimationLoop(null); app.pause();
   const r = sim.road, c = sim.corner, ds = r.ds, mid = c.start + (c.end - c.start) * 0.45, at = sim.samples.reduce((a: any, b: any) => (Math.abs(b.s - mid * ds) < Math.abs(a.s - mid * ds) ? b : a));
   app.seek(at.t); view.size(w * 2, h * 2, 1); app.frame();
   const [bx, by, bz] = at.pose, height = (x: number, y: number) => view.ground.height(x, y), dem = view.place.dem, sun = view.air.dir, trees = view.spots, i0 = Math.round(mid), hdg = r.hdg[i0], FOV = 40, rad = Math.PI / 180, wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));

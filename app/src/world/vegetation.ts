@@ -1,6 +1,6 @@
 import { loadCanopy, type Canopy } from './canopy';
 import { fillRings, findCrowns, grow, usual, widest, type Crown, type Grid } from './crowns';
-import type { Ortho, Osm, OsmTree } from './geo';
+import type { Ortho, Osm, OsmArea, OsmTree } from './geo';
 import { gardens, shrubby } from './gardens';
 import type { Ground } from './ground';
 import { NEAR, type Place } from './place';
@@ -17,7 +17,7 @@ export interface Site {
   /** Inside a town, where trees stand in parks and gardens and not in woods */ town?(x: number, y: number): boolean; /** Under a pavement */ paved?(x: number, y: number): boolean;
 }
 
-const rng = (seed: number) => { let s = seed | 0 || 1; return () => { s = Math.imul(s ^ (s >>> 15), 2246822519); s = Math.imul(s ^ (s >>> 13), 3266489917); s ^= s >>> 16; return (s >>> 0) / 4294967296; }; };
+export const rng = (seed: number) => { let s = seed | 0 || 1; return () => { s = Math.imul(s ^ (s >>> 15), 2246822519); s = Math.imul(s ^ (s >>> 13), 3266489917); s ^= s >>> 16; return (s >>> 0) / 4294967296; }; };
 const NEEDLES = /^(abies|picea|pinus|larix|pseudotsuga|tsuga|taxus|thuja|juniperus|chamaecyparis|cupressus|cedrus|sequoia|metasequoia|cryptomeria|cephalotaxus)/i;
 const needles = (t: Record<string, string>): boolean | null => (t.leaf_type === 'needleleaved' ? true : t.leaf_type === 'broadleaved' ? false : NEEDLES.test(t.genus ?? t.species ?? t.taxon ?? '') ? true : t.genus || t.species || t.taxon ? false : null);
 const isWood = (t: Record<string, string>) => t.natural === 'wood' || t.landuse === 'forest', isScrub = (t: Record<string, string>) => t.natural === 'scrub' || t.natural === 'heath';
@@ -34,13 +34,20 @@ function rough(h: Float32Array, n: number): Float32Array {
   const R = 3, t = new Float32Array(n * n), pass = (from: Float32Array, to: Float32Array, step: number, line: number) => { for (let k = 0; k < n; k++) { let s = 0; for (let i = 0; i < n + R; i++) { if (i < n) s += from[k * line + i * step]; if (i > 2 * R) s -= from[k * line + (i - 2 * R - 1) * step]; if (i >= R) to[k * line + (i - R) * step] = s / (2 * R + 1); } } }; pass(a, t, 1, n); pass(t, a, n, 1); return a;
 }
 
+/** Which cells the map says are built on or wooded, and what kind of plant of a given height grows at a point. */
+export function growth(g: Grid, areas: OsmArea[], lat: number, altitude: number, R: () => number): { built: Uint8Array; wood: Uint8Array; kindAt(x: number, y: number, h: number): Plant['kind'] } {
+  const { n, half } = g, k = n / (2 * half), cell = (x: number, y: number) => { const i = Math.floor((x + half) * k), j = Math.floor((half - y) * k); return i < 0 || j < 0 || i >= n || j >= n ? -1 : j * n + i; };
+  const built = new Uint8Array(n * n), wood = new Uint8Array(n * n); for (const a of areas) { if (a.tags.building) fillRings(g, built, [...a.outer, ...a.inner], 1); else if (isWood(a.tags)) { const q = needles(a.tags); fillRings(g, wood, [...a.outer, ...a.inner], q === null ? WOOD : q ? NEEDLE : BROAD); } else if (isScrub(a.tags)) fillRings(g, wood, [...a.outer, ...a.inner], SCRUB); }
+  const high = altitude > 850 || lat > 55, share = high ? 0.82 : lat < 44 ? 0.3 : 0.4, patch = (x: number, y: number) => 0.5 + 0.28 * Math.sin(x * 0.031 + 1.7 * Math.sin(y * 0.017)) + 0.22 * Math.sin(y * 0.043 + 2.1 * Math.sin(x * 0.023));
+  /** Woods come in stands of one kind. Outside them nine trees in ten have leaves, which is what town registers show. */
+  const kindAt = (x: number, y: number, h: number): Plant['kind'] => { if (h < 3) return 'bush'; const c = cell(x, y), w = c < 0 ? 0 : wood[c]; if (w === SCRUB && h < 7) return 'bush'; if (w === NEEDLE || w === BROAD) return R() < (w === NEEDLE ? 0.96 : 0.05) ? 'conifer' : 'broadleaf'; if (w || high) return patch(x, y) * 0.75 + R() * 0.25 < share ? 'conifer' : h < 6 && altitude > 1400 ? 'bush' : 'broadleaf'; return R() < 0.1 ? 'conifer' : 'broadleaf'; };
+  return { built, wood, kindAt };
+}
+
 /** Trees and bushes that a survey or the map shows. Only where there is no survey are any guessed, and then never in a town. */
 export function layPlants(s: Site): Plant[] {
   const { half, osm, survey } = s, g: Grid = { n: survey?.n ?? Math.round(half * 4), half }, { n } = g, R = rng(77), k = n / (2 * half), cell = (x: number, y: number) => { const i = Math.floor((x + half) * k), j = Math.floor((half - y) * k); return i < 0 || j < 0 || i >= n || j >= n ? -1 : j * n + i; };
-  const built = new Uint8Array(n * n), wood = new Uint8Array(n * n); for (const a of osm.areas) { if (a.tags.building) fillRings(g, built, [...a.outer, ...a.inner], 1); else if (isWood(a.tags)) { const q = needles(a.tags); fillRings(g, wood, [...a.outer, ...a.inner], q === null ? WOOD : q ? NEEDLE : BROAD); } else if (isScrub(a.tags)) fillRings(g, wood, [...a.outer, ...a.inner], SCRUB); }
-  const high = s.altitude > 850 || s.lat > 55, share = high ? 0.82 : s.lat < 44 ? 0.3 : 0.4, patch = (x: number, y: number) => 0.5 + 0.28 * Math.sin(x * 0.031 + 1.7 * Math.sin(y * 0.017)) + 0.22 * Math.sin(y * 0.043 + 2.1 * Math.sin(x * 0.023));
-  /** Woods come in stands of one kind. Outside them nine trees in ten have leaves, which is what town registers show. */
-  const kindAt = (x: number, y: number, h: number): Plant['kind'] => { if (h < 3) return 'bush'; const c = cell(x, y), w = c < 0 ? 0 : wood[c]; if (w === SCRUB && h < 7) return 'bush'; if (w === NEEDLE || w === BROAD) return R() < (w === NEEDLE ? 0.96 : 0.05) ? 'conifer' : 'broadleaf'; if (w || high) return patch(x, y) * 0.75 + R() * 0.25 < share ? 'conifer' : h < 6 && s.altitude > 1400 ? 'bush' : 'broadleaf'; return R() < 0.1 ? 'conifer' : 'broadleaf'; };
+  const { built, wood, kindAt } = growth(g, osm.areas, s.lat, s.altitude, R);
   const fits = (x: number, y: number, need: number) => { const c = cell(x, y); return c >= 0 && !built[c] && s.clear(x, y) >= need; };
   /** A crown can hang over the road or a roof, its trunk cannot: move it to the nearest place it could stand. */
   const stand = (x: number, y: number, r: number, need: number): [number, number] | null => { if (fits(x, y, need)) return [x, y]; for (let d = 0.5; d <= r + 1.5; d += 0.5) for (let a = 0; a < 16; a++) { const u = x + Math.cos(a * 0.3927) * d, v = y + Math.sin(a * 0.3927) * d; if (fits(u, v, need)) return [u, v]; } return null; };
