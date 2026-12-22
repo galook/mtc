@@ -44,6 +44,7 @@ html:not(.touches) .check.tilt, html:not(.touches) .check.tilt + .note { display
 @media (orientation: portrait) {
   .small .panel:is(.left, .right) { top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 60%; border-radius: 16px 16px 0 0; transform: translateY(100%); } .small .panel.open { transform: none; }
   .small .ride:is(.open-left, .open-right) { --b: 60vh; } .small .ride:is(.open-left, .open-right) :is(.foot, .bar-l, .bar-r, .touch, .credit) { display: none; }
+  .small .result dl { display: grid; grid-template-columns: 1fr 1fr; }
   .small .top { flex-wrap: nowrap; } .small .top > :is(.bar-l, .bar-r) { margin: 0; flex-direction: column; align-items: stretch; } .small .top > .bar-l { margin-left: auto; }
 }
 @media (orientation: landscape) {
