@@ -6,7 +6,7 @@ const W = 512, H = 236, TAU = Math.PI * 2, A0 = Math.PI * 0.75, SPAN = Math.PI *
 export class Dash {
   private cv = document.createElement('canvas'); private g = this.cv.getContext('2d')!; private map = new THREE.CanvasTexture(this.cv); private face: THREE.MeshStandardMaterial; private at = new THREE.Group(); private was = '';
   constructor(rig: Rig) {
-    this.cv.width = W; this.cv.height = H; this.map.colorSpace = THREE.SRGBColorSpace; this.map.anisotropy = 8; this.face = new THREE.MeshStandardMaterial({ map: this.map, emissiveMap: this.map, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.35 });
+    this.cv.width = W; this.cv.height = H; this.map.colorSpace = THREE.SRGBColorSpace; this.map.anisotropy = 8; this.face = new THREE.MeshStandardMaterial({ map: this.map, emissiveMap: this.map, emissive: 0xffffff, emissiveIntensity: 0, roughness: 0.75 });
     // sits on the bike's own pod, tipped back towards the rider's eyes; the picture's right is the bike's right
     const n = new THREE.Vector3(-0.8, 0, 0.6), x = new THREE.Vector3(0, -1, 0), pod = new THREE.Mesh(new THREE.BoxGeometry(0.262, 0.128, 0.03), new THREE.MeshStandardMaterial({ color: 0x050506, roughness: 0.62 })), glass = new THREE.Mesh(new THREE.PlaneGeometry(0.25, 0.25 * (H / W)), this.face); pod.position.z = -0.0165; pod.castShadow = true;
     this.at.add(pod, glass); this.at.matrixAutoUpdate = false; this.at.matrix.makeBasis(x, n.clone().cross(x), n).setPosition(1.208, 0, 1.112); rig.group.getObjectByName('main')?.add(this.at); this.draw(0, 0, 1);

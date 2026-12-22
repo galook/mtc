@@ -51,13 +51,19 @@ export class Track {
       case 'wheel': return { eye: off(-2.15, sd * 1.5, -0.16, 0.38), at: off(0.3, 0, 0, 0), fov: 50, roll: -roll * 0.8 };
       case 'beside': return { eye: off(0.7, sd * 5.4, 0.25, 0.7), at: off(0.1, 0, 0.18, 0), fov: 36, roll: 0 };
       case 'above': { const a = (q.at ? q.at[0] : o.h) + 0.35; return { eye: [o.x - Math.cos(a) * 12, o.y - Math.sin(a) * 12, Math.max(o.z + 9, g(o.x - Math.cos(a) * 12, o.y - Math.sin(a) * 12) + 3)], at: q.at ? [o.x, o.y, o.z] : off(3, 0, 0, 0), fov: 46, roll: 0 }; }
-      case 'crane': case 'tripod': case 'fallen': { const p = q.at!, m = this.mid(t), d = Math.hypot(p[0] - m[0], p[1] - m[1], p[2] - m[2]); return { eye: p, at: [m[0], m[1], m[2] + 0.18], fov: lens((q.kind === 'crane' ? 4.4 : 2.5) + m[3], d, 5, q.kind === 'fallen' ? 70 : 58), roll: 0 }; }
+      case 'crane': case 'tripod': case 'fallen': { const p = q.at!, m = this.mid(t, p), d = Math.hypot(p[0] - m[0], p[1] - m[1], p[2] - m[2]); return { eye: p, at: [m[0], m[1], m[2] + 0.18], fov: lens((q.kind === 'crane' ? 4.4 : 2.5) + m[3], d, 5, q.kind === 'fallen' ? 70 : 58), roll: 0 }; }
       case 'circle': { const p = q.at!, a = sd + (t - q.from) * 0.16, x = p[0] + Math.cos(a) * 7.5, y = p[1] + Math.sin(a) * 7.5; return { eye: [x, y, Math.max(p[2] + 2.3, g(x, y) + 0.8)], at: p, fov: 46, roll: 0 }; }
       default: return null;
     }
   }
+  private lost = new Map<P3, Float64Array>();
+  /** 1 where the bike lies hidden from a place and the rider does not, eased over a second or so. */
+  private alone(at: P3): Float64Array {
+    let a = this.lost.get(at); if (a) return a; const n = this.n, raw = new Float64Array(n), sm = this.ride.samples; let on = 0; for (let i = 0; i < n; i++) { if (i % 8 === 0) { const m = sm[i].body ? this.marks(sm[i].t) : null; if (!m) on = 0; else { const b = (this.s.clear(at, m[0]) + this.s.clear(at, m[1]) + this.s.clear(at, m[2])) / 3, r = (this.s.clear(at, m[3]) + this.s.clear(at, m[4])) / 2; const far = Math.hypot(m[3][0] - m[0][0], m[3][1] - m[0][1]) > 6 ? 0.35 : 0; on = r > 0.5 && b < (on ? 0.7 : 0.4) + far * (on ? 0.7 : 1) ? 1 : 0; } } raw[i] = on; }
+    const c = new Float64Array(n + 1); for (let i = 0; i < n; i++) c[i + 1] = c[i] + raw[i]; a = new Float64Array(n); for (let i = 0; i < n; i++) { const p = Math.max(0, i - 30), q = Math.min(n - 1, i + 30), x = (c[q + 1] - c[p]) / (q - p + 1); a[i] = x * x * (3 - 2 * x); } this.lost.set(at, a); return a;
+  }
   /** Middle of the bike and its rider, and how far apart they are, so both stay in the picture after a fall. */
-  private mid(t: number): [number, number, number, number] { const o = this.on(t), k = Math.round(o.k), W = 14; let x = 0, y = 0, z = 0, gap = 0, n = 0; if (!this.ride.samples[k].body) return [o.x, o.y, o.z, 0]; for (let i = Math.max(0, k - W); i <= Math.min(this.n - 1, k + W); i++) { const q = this.ride.samples[i], P = q.pose, B = q.body, d = B ? Math.hypot(B[0] - P[0], B[1] - P[1]) : 0, u = B ? 0.45 * cl(1.8 - d / 14, 0, 1) : 0; x += P[0] + (B ? (B[0] - P[0]) * u : 0); y += P[1] + (B ? (B[1] - P[1]) * u : 0); z += P[2] + (B ? (B[2] - P[2]) * u : 0); gap += Math.min(d, 14) * 0.5; n++; } return [x / n, y / n, z / n, gap / n]; }
+  private mid(t: number, eye: P3): [number, number, number, number] { const o = this.on(t), k = Math.round(o.k), W = 14; let x = 0, y = 0, z = 0, gap = 0, n = 0; if (!this.ride.samples[k].body) return [o.x, o.y, o.z, 0]; const lone = this.alone(eye)[k]; for (let i = Math.max(0, k - W); i <= Math.min(this.n - 1, k + W); i++) { const q = this.ride.samples[i], P = q.pose, B = q.body, d = B ? Math.hypot(B[0] - P[0], B[1] - P[1]) : 0, both = B ? 0.45 * cl(1.8 - d / 14, 0, 1) : 0, u = B ? both + (0.96 - both) * lone : 0; x += P[0] + (B ? (B[0] - P[0]) * u : 0); y += P[1] + (B ? (B[1] - P[1]) * u : 0); z += P[2] + (B ? (B[2] - P[2]) * u : 0); gap += Math.min(d, 14) * 0.5 * (1 - lone); n++; } return [x / n, y / n, z / n, gap / n]; }
 
   /** How much of the bike a shot shows at one moment, 0 to 1. */
   seen(q: Shot, t: number): number {
