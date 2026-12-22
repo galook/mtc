@@ -9,7 +9,7 @@ export const widest = (h: number) => (h < 4 ? 0.6 + h * 0.45 : Math.min(9, 1.6 +
 const reach = (h: number) => 1 + 0.1 * h, EVEN = 2, /** Share of the usual radius below which a crown is only a sliver */ THIN = 0.6;
 
 /** Fill rings into a grid, holes left out. */
-export function fillRings(g: Grid, out: Uint8Array, rings: [number, number][][], value: number) {
+export function fillRings(g: Grid, out: Uint8Array | Int32Array, rings: [number, number][][], value: number) {
   const { n, half } = g, s = (2 * half) / n; let y0 = 1e9, y1 = -1e9; for (const r of rings) for (const p of r) { y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
   for (let j = Math.max(0, Math.floor((half - y1) / s)); j <= Math.min(n - 1, Math.ceil((half - y0) / s)); j++) {
     const y = half - (j + 0.5) * s, cut: number[] = []; for (const r of rings) for (let i = 0, k = r.length - 1; i < r.length; k = i++) { const a = r[i], b = r[k]; if (a[1] > y !== b[1] > y) cut.push(((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]); }

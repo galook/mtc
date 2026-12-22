@@ -3,7 +3,7 @@ import { fromCustomClient, type GeoTIFF } from 'geotiff';
 /** The only hosts the app's server ever talks to. An address from somewhere else, a redirect included, is refused. */
 export const HOSTS = new Set([
   'tiles.mapterhorn.com', 'tiles.openfreemap.org', 'photon.komoot.io', 'api.openstreetmap.org', 'overpass-api.de', 'overpass.private.coffee', 'overpass.kumi.systems',
-  'mapsneu.wien.gv.at', 'wmts.geo.admin.ch', 'data.geo.admin.ch', 'data.geopf.fr', 'ags.cuzk.gov.cz', 'geoportal.cuzk.cz', 'www.ign.es', 'basemap.nationalmap.gov', 'tiles.maps.eox.at', 'dataforgood-fb-data.s3.amazonaws.com',
+  'mapsneu.wien.gv.at', 'data.bev.gv.at', 'service.pdok.nl', 'wcs-mds.idee.es', 'wmts.geo.admin.ch', 'data.geo.admin.ch', 'data.geopf.fr', 'ags.cuzk.gov.cz', 'geoportal.cuzk.cz', 'www.ign.es', 'basemap.nationalmap.gov', 'tiles.maps.eox.at', 'dataforgood-fb-data.s3.amazonaws.com',
 ]);
 /** Map services ask to know who is calling. A public site should say so in CONTACT, for example an address of its own. */
 const UA = process.env.CONTACT ? `turn-sim/0.1 (${process.env.CONTACT.replace(/[^\x20-\x7e]/g, '')})` : 'turn-sim/0.1';
@@ -35,7 +35,7 @@ async function ask(url: string, ms: number, init: RequestInit, most: number): Pr
   for (let hop = 0; hop < 4; hop++) {
     count(at.host);
     const r = await fetch(at, { ...init, headers: { 'User-Agent': UA, ...(init.headers as Record<string, string>) }, redirect: 'manual', signal }), to = r.status >= 300 && r.status < 400 && r.headers.get('location');
-    if (!to) return new Response(NOBODY.has(r.status) ? null : await read(r, most, at.host), { status: r.status, headers: r.headers });
+    if (!to) return new Response(init.method === 'HEAD' || NOBODY.has(r.status) ? null : await read(r, most, at.host), { status: r.status, headers: r.headers });
     await r.body?.cancel(); at = listed(new URL(to, at));
   }
   throw new Error(`${at.host} keeps redirecting.`);

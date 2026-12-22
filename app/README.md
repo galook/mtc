@@ -1,6 +1,6 @@
 # Turn simulator
 
-Pick a real bend on the map and ride it on a BMW R 1200 GS (liquid-cooled, 2013 to 2018).
+Click any turn on the map and ride it on a BMW R 1200 GS (liquid-cooled, 2013 to 2018): a bend, a street corner, a roundabout, a ramp or a tunnel. The turn under the pointer lights up first, so you see what you will ride.
 
     pnpm install
     pnpm dev        # http://localhost:5199
@@ -20,14 +20,24 @@ On a phone: the left thumb steers, the right thumb pushes up for throttle and do
 Riding yourself: the ride waits until you press a riding key. Then a card says when to brake and to what speed, a board and a red band on the road mark the place, and a see-through rider shows the computer's ride or your own best. "Guides" in the dock turns each of them off. They only talk: the bike does what the keys and the tyres make it do. Best times stay in this browser, one for each bend, direction and set of conditions.
 
 - `src/physics` the bike, tyres, rider and falls. No graphics, runs in tests.
-- `src/world` turns map data and terrain into a road.
+- `src/world` turns map data and terrain into a road. `turns.ts` finds the turn that was clicked. `tiles.ts` reads roads and buildings from the map's own tiles, which is what a ride uses when the detailed OpenStreetMap services do not answer.
 - `src/audio` the sound, made from the recorded ride at the playhead. No recordings are used: engine, wind, tyres, scraping, crashes and rain are all synthesised.
-- `src/ride` works out the computer's ride in a web worker, so the picture never waits for it.
+- `src/ride` what a fall does: the rider tumbling, parts breaking off, and hitting guardrails, stones and trees. No graphics either. It also works out the computer's ride in a web worker, so the picture never waits for it.
 - `src/render` the 3D picture. `src/app` map, settings, charts and the layout around the picture. The start screen is `cards.ts`, `recent.ts` and `building.ts` in there, its pictures are in `bends`.
 - `server` fetches and keeps map data for the page: `geo.ts` roads, terrain, photos and search, `canopy.ts` tree heights, `reach.ts` the list of hosts it may talk to. The rest of the folder is the server without Vite.
-- `tools/blender` builds the bike and rider models. `tools/roads.ts`, `tools/weather.ts`, `tools/keys.ts` and `tools/follow.ts` ride every built-in bend, the last one by doing only what the cues say. `tools/phone.ts` rides one on an emulated phone with real touch events. `tools/seen.ts` measures how much of each ride the cameras show. `tools/sound.ts` writes the sound of typical rides as WAV files.
+- `public/scans` scanned surfaces and plants from polyhaven.com (CC0), packed by `tools/textures` from the originals and from `tools/blender/foliage.py`.
+- `tools/blender` builds the bike and rider models. `tools/roads.ts`, `tools/weather.ts`, `tools/keys.ts` and `tools/follow.ts` ride every built-in bend, the last one by doing only what the cues say. `tools/phone.ts` rides one on an emulated phone with real touch events. `tools/seen.ts` measures how much of each ride the cameras show. `tools/sound.ts` writes the sound of typical rides as WAV files. `tools/turns.ts` clicks hundreds of random turns in 42 places around the world and rides them on level or sloping ground, `tools/clicks.ts` does it on the real terrain inside the page, `tools/turn1.ts` follows a single one, and `tools/turndata.ts` saves the roads for `tests/turns.test.ts`.
 
 Run `pnpm cards` again after changing the graphics or how turns are found, or the start screen shows something else than the ride. It needs Google Chrome and Bun and takes a few minutes. `pnpm cards furka` does one pass, `pnpm cards --shapes` leaves the pictures alone.
+
+Film of a ride, much slower than the live picture but with traced light (needs Blender 5 and, for the joined video, ffmpeg): start `pnpm dev`, ride a bend, pick a view, then in the browser console run
+
+    await app.film({ name: 'furka', from: 2, to: 8 })
+
+and in this folder
+
+    blender -b --python tools/blender/film.py -- film/furka --still 40    # one picture
+    blender -b --python tools/blender/film.py -- film/furka               # the whole film
 
 It is a model, not a measurement. Do not use it to judge a safe speed on a real road.
 
@@ -50,12 +60,12 @@ The address holds the bend and every setting that differs from a fresh start the
 What it limits, in `server/limits.ts` unless noted:
 
 - Only `GET` and `HEAD`, addresses up to 2048 characters, nothing sent along (`server/site.ts`).
-- Per visitor: 1500 tiles at once, then 15 a second. 10 road requests, then one every 6 seconds. 6 tree requests, then one every 15 seconds. 20 searches, then one a second. One bend takes 150 to 450 tiles.
+- Per visitor: 1500 tiles at once, then 15 a second. 10 road requests, then one every 6 seconds. 12 tree requests, then two every 15 seconds. 20 searches, then one a second. One bend takes 150 to 450 tiles and up to two tree requests.
 - Overall: 64 tiles, 4 road, 6 search and 2 tree requests are worked on at a time. Some more wait, the rest get a 503. After 60 seconds a visitor gets a 504.
 - Going out (`server/reach.ts`): only listed hosts, also after a redirect, 24 requests to one host at a time, 48 MB an answer, and a number of requests a day to the services run by volunteers.
 - Other websites cannot use it as their tile server.
 
-What it needs, measured on an M-series Mac: 475 MB of memory with two tree requests at work, so give it 1 GB. A first visit loads 28 MB of page, mostly surface photos, and 10 to 20 MB of map data for each bend. The server has no HTTPS of its own, and browsers only offer WebGPU and copying to the clipboard over HTTPS, so it needs a proxy in front that adds it.
+What it needs, measured on an M-series Mac: 475 MB of memory with two tree requests at work, so give it 1 GB. That was before Austria, the Netherlands and Spain were added. A first visit loads 28 MB of page, mostly surface photos, and 10 to 20 MB of map data for each bend. The server has no HTTPS of its own, and browsers only offer WebGPU and copying to the clipboard over HTTPS, so it needs a proxy in front that adds it.
 
 ### As a Cloudflare Worker
 
@@ -85,6 +95,7 @@ Read on 22 December 2026. This is a reading of their terms, not legal advice.
 | [IGN Spain, PNOA](https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetCapabilities) | Yes | CC BY 4.0, "scne.es", stated in the service itself. |
 | [USGS](https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map) | Yes | Public domain, a credit is welcome. Their site refused to be read by a program, so this comes from a search result and should be looked at once by a person. |
 | [EOX Sentinel-2 cloudless](https://cloudless.eox.at/documentation/license) | **Only without commercial use** | 2018 to 2025 are CC BY-NC-SA 4.0. The app uses 2020 wherever no national photo exists, so a site with adverts, payment or a company behind it needs their licence, the 2016 edition (CC BY 4.0) or another source. Shared pictures and videos of such places fall under the same terms. |
+| BEV Austria, AHN and PDOK Netherlands, IGN Spain heights | **Check first** | Added after this table was made. Their data are credited in the app as CC BY 4.0, CC0 and CC BY 4.0, but nobody has read yet what they say about requests through a public server. |
 | [Meta and WRI canopy height](https://registry.opendata.aws/dataforgood-fb-forests/) | Yes | CC BY 4.0, open storage at Amazon. |
 
 Before it goes public:

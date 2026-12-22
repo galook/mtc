@@ -4,12 +4,12 @@ export type Handler = (req: IncomingMessage, res: ServerResponse, next: () => vo
 /** What one visitor may ask for: this many at once, then so many a second. And how many the server works on at the same time, and lets wait. */
 export interface Allowance { burst: number; perSecond: number; together: number; waiting: number }
 export type Kind = 'tile' | 'osm' | 'search' | 'canopy';
-/** Building one bend takes 150 to 450 tiles, one road request and one tree request. */
+/** Building one bend takes 150 to 450 tiles, one road request and up to two tree requests: the surroundings, and the distance in countries that can send it. */
 export const PUBLIC: Record<Kind, Allowance> = {
   tile: { burst: 1500, perSecond: 15, together: 64, waiting: 1000 },
   osm: { burst: 10, perSecond: 1 / 6, together: 4, waiting: 20 },
   search: { burst: 20, perSecond: 1, together: 6, waiting: 30 },
-  canopy: { burst: 6, perSecond: 1 / 15, together: 2, waiting: 10 }, // reads and compares large pictures, so it needs a lot of memory
+  canopy: { burst: 12, perSecond: 2 / 15, together: 2, waiting: 10 }, // reads and compares large pictures, so it needs a lot of memory
 };
 const kindOf = (path: string): Kind | null => (path.startsWith('/geo/tile/') ? 'tile' : path === '/geo/osm' ? 'osm' : path === '/geo/search' ? 'search' : path === '/canopy' ? 'canopy' : null);
 

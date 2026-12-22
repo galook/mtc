@@ -25,7 +25,7 @@ export class Picker {
   }
   open(at?: [number, number]) {
     this.cards.refresh();
-    this.el.hidden = false; this.shown = ''; this.tip.hidden = true; if (this.map) { this.map.resize(); (this.map.getSource('turn') as maplibregl.GeoJSONSource | undefined)?.setData(line([])); if (at) this.map.jumpTo({ center: [at[1], at[0]] }); return; }
+    this.el.hidden = false; this.shown = ''; this.tip.hidden = true; this.say(ASK); if (this.map) { this.map.resize(); (this.map.getSource('turn') as maplibregl.GeoJSONSource | undefined)?.setData(line([])); if (at) this.map.jumpTo({ center: [at[1], at[0]] }); return; }
     const m = (this.map = new maplibregl.Map({ container: this.holder, style: 'https://tiles.openfreemap.org/styles/liberty', center: at ? [at[1], at[0]] : [9.6, 46.75], zoom: at ? 15 : 7.1, maxPitch: 0, dragRotate: false, attributionControl: { compact: false } })); m.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     m.on('load', () => { try { m.addSource('relief', { type: 'raster-dem', tiles: [`${location.origin}/geo/tile/dem/{z}/{x}/{y}`], tileSize: 512, encoding: 'terrarium', maxzoom: 12 }); const first = m.getStyle().layers.find((l) => l.type === 'line')?.id; m.addLayer({ id: 'relief', type: 'hillshade', source: 'relief', paint: { 'hillshade-exaggeration': 0.42, 'hillshade-shadow-color': '#4a4438' } }, first); } catch { /* relief is a nicety */ } });
     for (const p of PASSES) for (const b of p.bends) { const d = h('button', { class: 'dot', type: 'button', 'aria-label': `Bend on ${p.name}`, onclick: (e: Event) => { e.stopPropagation(); if (m.getZoom() < CLOSE) { this.select(b[0], b[1], p.name); m.flyTo({ center: [b[1], b[0]], zoom: 15.2, duration: 1600 }); } else this.choose(b[0], b[1]); } }); new maplibregl.Marker({ element: d }).setLngLat([b[1], b[0]]).addTo(m); }
@@ -50,7 +50,7 @@ export class Picker {
   /** One click is enough: it rides the turn, or says why it cannot. */
   private async click(lat: number, lon: number) {
     const m = this.map!; if (m.getZoom() < CLOSE) { m.flyTo({ center: [lon, lat], zoom: 14.5, duration: 1100 }); this.say('Zoomed in. Now pick the turn you want.'); return; }
-    const me = ++this.turn; let f: Found | null; try { f = await this.find(lat, lon); } catch { this.say('The map did not load here. Try again in a moment.', true); return; } if (me !== this.turn && !f) return;
+    this.turn++; let f: Found | null; const slow = setTimeout(() => this.say('Reading the roads here.'), 300); try { f = await this.find(lat, lon); } catch { this.say('The map did not load here. Try again in a moment.', true); return; } finally { clearTimeout(slow); }
     if (!f) { this.say('No road there. Pick a turn on a road.'); return; } if (f.t.kind === 'straight') { this.say('That road is straight here. Pick a turn.'); return; } const hint = { from: f.t.from, to: f.t.to }; this.show(f);
     if (f.far) { this.select(f.lat, f.lon, 'Nearest turn', hint); this.say(`That part is straight. The nearest turn is marked: ${describe(f.t)}.`); return; }
     this.mark?.remove(); this.mark = null; this.choose(f.lat, f.lon, hint);

@@ -17,7 +17,7 @@ const merc = (lat: number, lon: number): [number, number] => [(lon * Math.PI * R
 async function pool<T>(jobs: (() => Promise<T>)[], n = 24): Promise<T[]> { const out: T[] = []; let i = 0; await Promise.all(Array.from({ length: n }, async () => { while (i < jobs.length) { const k = i++; out[k] = await jobs[k](); } })); return out; }
 
 async function bitmap(src: string, z: number, x: number, y: number): Promise<ImageBitmap | null> {
-  for (let a = 0; a < 2; a++) { try { const r = await fetch(`/geo/tile/${src}/${z}/${x}/${y}`); if (r.status === 404) return null; if (!r.ok) continue; const b = await r.blob(); if (!b.type.startsWith('image')) return null; return await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); } catch { /* retry once */ } }
+  for (let a = 0; a < 3; a++) { if (a) await new Promise((f) => setTimeout(f, a * 600)); try { const r = await fetch(`/geo/tile/${src}/${z}/${x}/${y}`); if (r.status === 404) return null; if (!r.ok) continue; const b = await r.blob(); if (!b.type.startsWith('image')) return null; return await createImageBitmap(b, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' }); } catch { /* retry once */ } }
   return null;
 }
 
@@ -51,6 +51,7 @@ export const IMAGERY: { id: string; name: string; credit: string; box: [number, 
   { id: 'cz', name: 'ČÚZK Ortofoto', credit: 'ČÚZK, CC BY 4.0', box: [48.5, 12, 51.1, 18.9], max: 20 },
   { id: 'es', name: 'PNOA orthophoto', credit: 'PNOA, IGN España, CC BY 4.0', box: [27.5, -18.3, 43.9, 4.4], max: 20 },
   { id: 'fr', name: 'IGN BD ORTHO', credit: 'IGN France, Licence Ouverte', box: [41.3, -5.3, 51.2, 9.7], max: 19 },
+  { id: 'nl', name: 'PDOK luchtfoto', credit: 'Beeldmateriaal Nederland / PDOK, CC BY 4.0', box: [50.7, 3.2, 53.7, 7.3], max: 20 },
   { id: 'us', name: 'USGS imagery', credit: 'USGS, public domain', box: [24, -125, 49.6, -66], max: 16 },
   { id: 's2', name: 'Sentinel-2 cloudless', credit: 'Sentinel-2 cloudless by EOX (contains modified Copernicus data 2020), CC BY-NC-SA 4.0', box: [-90, -180, 90, 180], max: 14 },
 ];
@@ -70,28 +71,33 @@ export async function ortho(f: Frame, src: string, max: number, half: number, ta
   const a = f.px(-half, half, z, 256), b = f.px(half, -half, z, 256), w = Math.round(b[0] - a[0]), size = Math.min(limit, w), k = size / (b[0] - a[0]), canvas = new OffscreenCanvas(size, size), g = canvas.getContext('2d', { willReadFrequently: true })!; g.fillStyle = '#6b6f58'; g.fillRect(0, 0, size, size); g.imageSmoothingQuality = 'high';
   const jobs: (() => Promise<void>)[] = [];
   for (let x = Math.floor(a[0] / 256); x <= Math.floor(b[0] / 256); x++) for (let y = Math.floor(a[1] / 256); y <= Math.floor(b[1] / 256); y++) jobs.push(async () => { const bm = await bitmap(src, z, x, y); if (bm) { g.drawImage(bm, (x * 256 - a[0]) * k, (y * 256 - a[1]) * k, 256 * k + 0.6, 256 * k + 0.6); bm.close(); } });
-  await pool(jobs); return { canvas, half, res: (2 * half) / size };
+  // a slow photo service must not hold up the ride: after a while go on with what has arrived
+  await Promise.race([pool(jobs), new Promise((f) => setTimeout(f, 25000))]); return { canvas, half, res: (2 * half) / size };
 }
 
 export interface OsmWay { id: number; tags: Record<string, string>; pts: [number, number][]; nodes: number[] }
-export interface OsmArea { tags: Record<string, string>; /** Outline runs off the loaded map, so its shape is unknown here. */ partial?: boolean; outer: [number, number][][]; inner: [number, number][][] }
+export interface OsmArea { tags: Record<string, string>; /** Outline runs off the loaded map, so its shape is unknown here. */ partial?: boolean; /** The ridden road runs through this building */ through?: boolean; outer: [number, number][][]; inner: [number, number][][] }
 /** A single tree on the map; the tags may hold its kind and height. */
 export interface OsmTree { x: number; y: number; tags: Record<string, string> }
-export interface Osm { ways: OsmWay[]; areas: OsmArea[]; trees: OsmTree[] }
+/** Any other single object on the map: a lamp, a crossing, a pole. */
+export interface OsmPoint { id: number; x: number; y: number; tags: Record<string, string> }
+export interface Osm { ways: OsmWay[]; areas: OsmArea[]; trees: OsmTree[]; /** Missing where only the map's own tiles answered */ points?: OsmPoint[] }
 export async function loadOsm(f: Frame, half: number): Promise<Osm> {
   const [s, w] = f.toLatLon(-half, -half), [n, e] = f.toLatLon(half, half), r = await fetch(`/geo/osm?bbox=${[s, w, n, e].map((v) => v.toFixed(5)).join(',')}`, { signal: AbortSignal.timeout(13000) }); if (!r.ok) throw new Error((await r.text()).slice(0, 160) || 'The map service did not answer. Try again in a moment.');
   return parseOsm(f, (await r.json()).elements);
 }
+/** Closed lines with one of these are ground or buildings, not just a loop of road or fence. */
+const isArea = (t: Record<string, string>) => !!(t.natural || t.landuse || t.building || t.leisure || t.amenity || t['area:highway'] || t.place === 'square' || t.waterway === 'riverbank' || /^(platform|station)$/.test(t.railway ?? '') || (t.area === 'yes' && (t.highway || t.railway || t.man_made)));
 export function parseOsm(f: Frame, els: any[]): Osm {
-  const N = new Map<number, [number, number]>(), W = new Map<number, OsmWay>(), trees: OsmTree[] = [];
-  for (const e of els) if (e.type === 'node') { const p = f.toLocal(e.lat, e.lon); N.set(e.id, p); if (e.tags?.natural === 'tree') trees.push({ x: p[0], y: p[1], tags: e.tags }); }
+  const N = new Map<number, [number, number]>(), W = new Map<number, OsmWay>(), trees: OsmTree[] = [], points: OsmPoint[] = [];
+  for (const e of els) if (e.type === 'node') { const p = f.toLocal(e.lat, e.lon); N.set(e.id, p); if (e.tags?.natural === 'tree') trees.push({ x: p[0], y: p[1], tags: e.tags }); else if (e.tags) points.push({ id: e.id, x: p[0], y: p[1], tags: e.tags }); }
   for (const e of els) if (e.type === 'way' && e.nodes) { const nodes = e.nodes.filter((i: number) => N.has(i)), old = W.get(e.id); if (!old || (e.tags && !Object.keys(old.tags).length)) W.set(e.id, { id: e.id, tags: e.tags ?? {}, nodes, pts: nodes.map((i: number) => N.get(i)!) }); }
   const areas: OsmArea[] = [];
-  for (const w of W.values()) if (w.nodes.length > 3 && w.nodes[0] === w.nodes[w.nodes.length - 1] && (w.tags.natural || w.tags.landuse || w.tags.building)) areas.push({ tags: w.tags, outer: [w.pts], inner: [] });
-  for (const e of els) if (e.type === 'relation' && e.tags?.type === 'multipolygon' && (e.tags.natural || e.tags.landuse || e.tags.building)) {
+  for (const w of W.values()) if (w.nodes.length > 3 && w.nodes[0] === w.nodes[w.nodes.length - 1] && isArea(w.tags)) areas.push({ tags: w.tags, outer: [w.pts], inner: [] });
+  for (const e of els) if (e.type === 'relation' && e.tags?.type === 'multipolygon' && isArea(e.tags)) {
     const ring = (role: string) => stitch((e.members ?? []).filter((m: any) => m.type === 'way' && (m.role || 'outer') === role).map((m: any) => W.get(m.ref)).filter(Boolean) as OsmWay[]); const outer = ring('outer'), all = (e.members ?? []).filter((m: any) => m.type === 'way').every((m: any) => W.get(m.ref)?.pts.length); areas.push({ tags: e.tags, outer, inner: ring('inner'), partial: !all });
   }
-  return { ways: [...W.values()], areas, trees };
+  return { ways: [...W.values()], areas, trees, points };
 }
 function stitch(ws: OsmWay[]): [number, number][][] {
   const left = ws.map((w) => w.nodes.map((n, i) => [n, w.pts[i]] as const)), out: [number, number][][] = [];

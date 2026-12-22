@@ -1,6 +1,6 @@
 import { loadCanopy, type Canopy } from './canopy';
 import { fillRings, findCrowns, grow, usual, widest, type Grid } from './crowns';
-import type { Osm, OsmTree } from './geo';
+import type { Ortho, Osm, OsmTree } from './geo';
 import type { Ground } from './ground';
 import { NEAR, type Place } from './place';
 
@@ -11,7 +11,7 @@ export interface Site {
   half: number; lat: number; altitude: number; osm: Osm; survey: Canopy | null;
   /** Metres to the nearest paving edge, negative on the paving */ clear(x: number, y: number): number;
   /** Metres to the road being ridden */ away(x: number, y: number): number;
-  /** Aerial photo colour at a point, 0 to 255 */ photo?(x: number, y: number): [number, number, number];
+  /** Aerial photo colour at a point, 0 to 255 */ photo?(x: number, y: number): [number, number, number]; /** The photo is too coarse to show single trees */ blurred?: boolean;
 }
 
 const rng = (seed: number) => { let s = seed | 0 || 1; return () => { s = Math.imul(s ^ (s >>> 15), 2246822519); s = Math.imul(s ^ (s >>> 13), 3266489917); s ^= s >>> 16; return (s >>> 0) / 4294967296; }; };
@@ -20,13 +20,20 @@ const needles = (t: Record<string, string>): boolean | null => (t.leaf_type === 
 const isWood = (t: Record<string, string>) => t.natural === 'wood' || t.landuse === 'forest', isScrub = (t: Record<string, string>) => t.natural === 'scrub' || t.natural === 'heath';
 const WOOD = 1, BROAD = 2, NEEDLE = 3, SCRUB = 4;
 
+/** How far heights stray from an even surface, in metres, averaged over three and a half metres. Roofs stay near zero. */
+const BUMPY = 0.25;
+function rough(h: Float32Array, n: number): Float32Array {
+  const d = 2, a = new Float32Array(n * n); for (let j = d; j < n - d; j++) for (let i = d; i < n - d; i++) { const c = j * n + i, u = Math.abs(h[c] - (h[c - d] + h[c + d]) / 2), v = Math.abs(h[c] - (h[c - d * n] + h[c + d * n]) / 2); a[c] = Math.min(2, u < v ? u : v); }
+  const R = 3, t = new Float32Array(n * n), pass = (from: Float32Array, to: Float32Array, step: number, line: number) => { for (let k = 0; k < n; k++) { let s = 0; for (let i = 0; i < n + R; i++) { if (i < n) s += from[k * line + i * step]; if (i > 2 * R) s -= from[k * line + (i - 2 * R - 1) * step]; if (i >= R) to[k * line + (i - R) * step] = s / (2 * R + 1); } } }; pass(a, t, 1, n); pass(t, a, n, 1); return a;
+}
+
 /** Trees and bushes that a survey or the map shows. Only where there is no survey are any guessed, and then never in a town. */
 export function layPlants(s: Site): Plant[] {
   const { half, osm, survey } = s, g: Grid = { n: survey?.n ?? Math.round(half * 4), half }, { n } = g, R = rng(77), k = n / (2 * half), cell = (x: number, y: number) => { const i = Math.floor((x + half) * k), j = Math.floor((half - y) * k); return i < 0 || j < 0 || i >= n || j >= n ? -1 : j * n + i; };
   const built = new Uint8Array(n * n), wood = new Uint8Array(n * n); for (const a of osm.areas) { if (a.tags.building) fillRings(g, built, [...a.outer, ...a.inner], 1); else if (isWood(a.tags)) { const q = needles(a.tags); fillRings(g, wood, [...a.outer, ...a.inner], q === null ? WOOD : q ? NEEDLE : BROAD); } else if (isScrub(a.tags)) fillRings(g, wood, [...a.outer, ...a.inner], SCRUB); }
   const high = s.altitude > 850 || s.lat > 55, share = high ? 0.82 : s.lat < 44 ? 0.3 : 0.4, patch = (x: number, y: number) => 0.5 + 0.28 * Math.sin(x * 0.031 + 1.7 * Math.sin(y * 0.017)) + 0.22 * Math.sin(y * 0.043 + 2.1 * Math.sin(x * 0.023));
   /** Woods come in stands of one kind. Outside them nine trees in ten have leaves, which is what town registers show. */
-  const kindAt = (x: number, y: number, h: number): Plant['kind'] => { if (h < 3) return 'bush'; const c = cell(x, y), w = c < 0 ? 0 : wood[c]; if (w === NEEDLE || w === BROAD) return R() < (w === NEEDLE ? 0.96 : 0.05) ? 'conifer' : 'broadleaf'; if (w || high) return patch(x, y) * 0.75 + R() * 0.25 < share ? 'conifer' : h < 6 && s.altitude > 1400 ? 'bush' : 'broadleaf'; return R() < 0.1 ? 'conifer' : 'broadleaf'; };
+  const kindAt = (x: number, y: number, h: number): Plant['kind'] => { if (h < 3) return 'bush'; const c = cell(x, y), w = c < 0 ? 0 : wood[c]; if (w === SCRUB && h < 7) return 'bush'; if (w === NEEDLE || w === BROAD) return R() < (w === NEEDLE ? 0.96 : 0.05) ? 'conifer' : 'broadleaf'; if (w || high) return patch(x, y) * 0.75 + R() * 0.25 < share ? 'conifer' : h < 6 && s.altitude > 1400 ? 'bush' : 'broadleaf'; return R() < 0.1 ? 'conifer' : 'broadleaf'; };
   const fits = (x: number, y: number, need: number) => { const c = cell(x, y); return c >= 0 && !built[c] && s.clear(x, y) >= need; };
   /** A crown can hang over the road or a roof, its trunk cannot: move it to the nearest place it could stand. */
   const stand = (x: number, y: number, r: number, need: number): [number, number] | null => { if (fits(x, y, need)) return [x, y]; for (let d = 0.5; d <= r + 1.5; d += 0.5) for (let a = 0; a < 16; a++) { const u = x + Math.cos(a * 0.3927) * d, v = y + Math.sin(a * 0.3927) * d; if (fits(u, v, need)) return [u, v]; } return null; };
@@ -34,9 +41,12 @@ export function layPlants(s: Site): Plant[] {
   const add = (x: number, y: number, h: number, r: number, kind: Plant['kind'], source: Plant['source']) => { const p = stand(x, y, r, need(h, r)); if (p) plants.push({ x: p[0], y: p[1], h, r, kind, source }); };
   const known = (t: OsmTree, h: number): Plant['kind'] => { const q = needles(t.tags); return q === null ? (R() < 0.1 ? 'conifer' : 'broadleaf') : q && h > 1.5 ? 'conifer' : 'broadleaf'; }, tall = (t: OsmTree) => { const v = parseFloat(t.tags.height ?? ''); return v > 1 && v < 60 ? v : NaN; };
 
+  /** A mapped hedge is a row of bushes, unless the survey has already put some there. */
+  const hedges = () => { const near = new Set(plants.map((p) => `${Math.round(p.x / 1.5)}/${Math.round(p.y / 1.5)}`)); for (const w of osm.ways) { if (w.tags.barrier !== 'hedge') continue; const v = parseFloat(w.tags.height ?? ''); let left = 0; for (let i = 1; i < w.pts.length; i++) { const [ax, ay] = w.pts[i - 1], [bx, by] = w.pts[i], L = Math.hypot(bx - ax, by - ay); for (; left < L; left += 0.75) { const x = ax + ((bx - ax) * left) / L, y = ay + ((by - ay) * left) / L; if (Math.abs(x) > half - 2 || Math.abs(y) > half - 2 || near.has(`${Math.round(x / 1.5)}/${Math.round(y / 1.5)}`) || !fits(x, y, 0.4)) continue; const c = cell(x, y), z = v > 0.3 && v < 6 ? v : survey && survey.h[c] > 0.5 && survey.h[c] < 3.5 ? survey.h[c] : 1.2; plants.push({ x, y, h: z, r: 0.55, kind: 'bush', source: 'mapped' }); } left -= L; } } };
   if (survey) {
-    const { h, green } = survey, wall = grow(g, built, 1), ok = new Uint8Array(n * n), exact = survey.source === 'world';
-    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const c = j * n + i; if (wall[c] || h[c] < 1) continue; if (exact) ok[c] = 1; else if (green) ok[c] = green[c] > (wood[c] ? -0.1 : 0.05) ? 1 : 0; else if (!s.photo || wood[c]) ok[c] = 1; else { const [r, q, b] = s.photo(-half + (i + 0.5) / k, half - (j + 0.5) / k); ok[c] = 2 * q - r - b > 0 || r + q + b < 170 ? 1 : 0; } }
+    const { h, green } = survey, wall = grow(g, built, 1), ok = new Uint8Array(n * n), world = survey.source === 'world', exact = world || survey.source === 'es', near2 = survey.source === 'es' ? grow(g, built, 3) : null, bumpy = !green && !exact ? rough(h, n) : null;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const c = j * n + i; if (wall[c] || h[c] < 1 || h[c] > 62) continue; if (world) ok[c] = 1; else if (green) ok[c] = green[c] > (wood[c] ? -0.1 : 0.05) ? 1 : 0; else if (wood[c]) ok[c] = 1;
+      else { /* no infrared photo: a crown is rough where a roof is smooth, and green where the photo is sharp enough to say */ if ((bumpy && bumpy[c] < (s.blurred ? 0.45 : BUMPY)) || near2?.[c]) continue; if (!s.photo || s.blurred) { ok[c] = 1; continue; } const [r, q, b] = s.photo(-half + (i + 0.5) / k, half - (j + 0.5) / k), l = r + q + b; ok[c] = 2 * q - r - b > (exact ? 0.03 * l : 0) || (!exact && l < 170) ? 1 : 0; } }
     const crowns = findCrowns(g, h, ok), owner = new Map<number, OsmTree[]>(), alone: OsmTree[] = [], near = new Map<number, number[]>(), key = (x: number, y: number) => Math.floor((x + half) / 10) * 1000 + Math.floor((y + half) / 10);
     crowns.forEach((c, i) => { const q = key(c.x, c.y); (near.get(q) ?? near.set(q, []).get(q)!).push(i); });
     for (const t of mapped) { let best = -1, bd = 1e9; for (let a = -10; a <= 10; a += 10) for (let b = -10; b <= 10; b += 10) for (const i of near.get(key(t.x + a, t.y + b)) ?? []) { const c = crowns[i], d = Math.hypot(c.x - t.x, c.y - t.y); if (c.h >= 2 && d < Math.max(2.5, c.r + 0.7) && d - c.r * 0.5 < bd) { bd = d - c.r * 0.5; best = i; } } if (best < 0) alone.push(t); else (owner.get(best) ?? owner.set(best, []).get(best)!).push(t); }
@@ -50,7 +60,7 @@ export function layPlants(s: Site): Plant[] {
     });
     // on the map but not in the survey: planted since, or too thin to show
     for (const t of alone) { const z = exact ? tall(t) || 6 + R() * 6 : Math.min(tall(t) || 4.5, 5); add(t.x, t.y, z, usual(z), known(t, z), 'mapped'); }
-    return plants;
+    hedges(); return plants;
   }
 
   for (const t of mapped) { const z = tall(t) || 6 + R() * 6; add(t.x, t.y, z, usual(z), known(t, z), 'mapped'); }
@@ -60,15 +70,19 @@ export function layPlants(s: Site): Plant[] {
     const x = gx + (R() - 0.5) * step * 0.95, y = gy + (R() - 0.5) * step * 0.95, c = cell(x, y), r1 = R(), r2 = R(); if (c < 0 || built[c]) continue; const w = wood[c], [r, q, b] = s.photo?.(x, y) ?? [60, 70, 50], l = (r + q + b) / 3, leafy = 2 * q - r - b > 0.06 * (r + q + b);
     if (w === SCRUB ? l > 118 || r1 > 0.9 : w ? l > 125 || r1 > 0.6 : town[c] || !leafy || l > 95 || r1 > 0.35) continue; const bush = w === SCRUB || (!w && r2 < 0.6), z = bush ? 1.4 + r2 * 1.7 : ((w ? 13 : 8) + r2 * 10) * (s.altitude > 1700 ? 0.6 : 1); add(x, y, z, usual(z), bush ? 'bush' : kindAt(x, y, z), 'estimated');
   }
-  return plants;
+  hedges(); return plants;
 }
 
+/** Reads the colour of an aerial photo at any point. */
+export function photoOf(o: Ortho, N = 1120): (x: number, y: number) => [number, number, number] {
+  const small = new OffscreenCanvas(N, N), g = small.getContext('2d', { willReadFrequently: true })!, half = o.half; g.imageSmoothingQuality = 'high'; g.drawImage(o.canvas, 0, 0, N, N); const px = g.getImageData(0, 0, N, N).data; return (x, y) => { const u = Math.max(0, Math.min(N - 1, (((x + half) * N) / (2 * half)) | 0)), v = Math.max(0, Math.min(N - 1, (((half - y) * N) / (2 * half)) | 0)), i = (v * N + u) * 4; return [px[i], px[i + 1], px[i + 2]]; };
+}
 /** Where trees and bushes stand: measured where a survey answers, otherwise from the map. */
-export async function placePlants(place: Place, gr: Ground): Promise<Vegetation> {
-  const N = 1120, half = NEAR, small = new OffscreenCanvas(N, N), sg = small.getContext('2d', { willReadFrequently: true })!; sg.imageSmoothingQuality = 'high'; sg.drawImage(place.near.canvas, 0, 0, N, N); const px = sg.getImageData(0, 0, N, N).data, road = place.road;
-  const survey = await loadCanopy(place.frame, half), plants = layPlants({
+export async function placePlants(place: Place, gr: Ground, seen?: Canopy | null, photo?: Site['photo']): Promise<Vegetation> {
+  const half = NEAR, road = place.road, look = photo ?? photoOf(place.near);
+  const survey = seen === undefined ? await loadCanopy(place.frame, half) : seen, plants = layPlants({
     half, lat: place.frame.lat, altitude: place.altitude, osm: place.osm, survey, clear: (x, y) => Math.min(gr.edge(x, y)?.e ?? 99, gr.sideEdge(x, y)),
     away: (x, y) => { let b = 1e9; for (let i = 0; i < road.n; i += 8) b = Math.min(b, Math.hypot(x - road.x[i], y - road.y[i])); return b; },
-    photo: (x, y) => { const u = Math.max(0, Math.min(N - 1, (((x + half) * N) / (2 * half)) | 0)), v = Math.max(0, Math.min(N - 1, (((half - y) * N) / (2 * half)) | 0)), i = (v * N + u) * 4; return [px[i], px[i + 1], px[i + 2]]; },
+    photo: look, blurred: place.near.res > 1.2,
   }); return { plants, credit: survey?.credit ?? '' };
 }

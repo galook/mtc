@@ -25,11 +25,13 @@ export function planLine(road: RoadPath, c: Conditions, corner: { start: number;
   // On a rough surface the wheels skip long before the tyres run out of grip. The bounce grows with speed, so the rider goes slower there.
   const cruise = Math.min(22, Math.max(31 / Math.max(0.1, roughness(c)), c.cornerSpeed / 3.6));
   for (let i = 0; i < n; i++) v[i] = Math.min(cruise, Math.sqrt(leanAt(k[i]) / Math.max(1e-4, Math.abs(k[i]))));
+  // over a crest the tyres go light: slow down so they keep most of their load
+  const zs = smooth(road.z, 200, 2), hop = Math.max(2, Math.round(3 / road.ds)); for (let i = hop; i < n - hop; i++) { const kz = (2 * zs[i] - zs[i - hop] - zs[i + hop]) / (hop * road.ds) ** 2; if (kz > 1e-3) v[i] = Math.min(v[i], Math.max(4, Math.sqrt((0.32 * G) / kz))); }
   // quick left-right changes: leave time to roll the bike over, more of it when the road is slippery
   const w = Math.max(1, Math.round(6 / road.ds)), roll = 0.75 * Math.min(1, mu / 1.1); for (let i = w; i < n - w; i++) { const dk = Math.abs(k[i + w] - k[i - w]); if (dk > 1e-4) v[i] = Math.max(3.6, Math.min(v[i], Math.cbrt((roll * G * 2 * w * road.ds) / dk))); else v[i] = Math.max(3.6, v[i]); }
   if (c.cornerSpeed > 0) for (let i = Math.max(0, corner.start - 3); i <= Math.min(n - 1, corner.end); i++) v[i] = c.cornerSpeed / 3.6;
   // braking gets only the grip that cornering and a downhill leave over
-  const acc = 2.6; for (let i = n - 2; i >= 0; i--) { const A = 0.6 * mu * G, lat = Math.min(A * 0.95, v[i + 1] ** 2 * Math.abs(k[i + 1])), up = (road.z[i + 1] - road.z[i]) / road.ds, dec = Math.max(0.25, Math.min(3.6, Math.sqrt(A * A - lat * lat) + Math.min(0, up) * G)); v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * dec * road.ds)); }
+  const acc = 2.6; for (let i = n - 2; i >= 0; i--) { const A = 0.6 * mu * G, lat = Math.min(A * 0.95, v[i + 1] ** 2 * Math.abs(k[i + 1])), up = (road.z[i + 1] - road.z[i]) / road.ds, dec = Math.max(0.25, Math.min(3.6 + Math.min(0, up) * G * 0.85, Math.sqrt(A * A - lat * lat) + Math.min(0, up) * G)); v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * dec * road.ds)); }
   for (let i = 1; i < n; i++) { const A = 0.62 * mu * G, lat = Math.min(A, v[i - 1] ** 2 * Math.abs(k[i])), up = (road.z[i] - road.z[i - 1]) / road.ds, a = Math.max(0.35, Math.min(acc, 0.6 * Math.sqrt(A * A - lat * lat) - Math.max(0, up) * G)); v[i] = Math.min(v[i], Math.sqrt(v[i - 1] ** 2 + 2 * a * road.ds)); }
   if (c.cornerSpeed > 0) for (let i = Math.max(0, corner.start - 3); i <= Math.min(n - 1, corner.end); i++) v[i] = c.cornerSpeed / 3.6;
   return { n, x, y, hdg: g.hdg, k, off: o, v, step, mu };

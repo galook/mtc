@@ -4,7 +4,7 @@ import { Dem, Frame, inArea, loadOsm, ortho, pickImagery, type Osm, type Ortho }
 import { buildPath, designBank, findCorner, headingsAndCurvature, level, movingAverage, nearest, smooth, type RoadPath } from './road';
 import { driveSide } from './sides';
 import { loadTiles } from './tiles';
-import { pickTurn, rideable, RMIN, roadLine, widen, type Hint, type Turn } from './turns';
+import { otherWay, pickTurn, rideable, RMIN, roadLine, widen, type Hint, type Turn } from './turns';
 
 export interface SideRoad { path: RoadPath; cls: string; paved: boolean }
 export interface Place {
@@ -58,19 +58,19 @@ async function terrain(f: Frame): Promise<Dem> {
   const dem = new Dem(f), mid = async () => { for (const z of [14, 13, 12]) if ((await dem.load(z, MID + 200)) > 0.5) return; }; await Promise.all([dem.load(16, NEAR + 60), mid(), dem.load(11, FAR + 800)]); dem.base = dem.height(0, 0); return dem;
 }
 /** The turn at the origin, with the roads around it. What the map showed decides which turn; the detailed data, when it answers, adds width, surface and scenery. */
-async function findTurn(f: Frame, hint: Hint | undefined, side: 'left' | 'right'): Promise<{ turn: Turn; osm: Osm }> {
+async function findTurn(f: Frame, hint: Hint | undefined, side: 'left' | 'right'): Promise<{ turn: Turn; osm: Osm; coarse?: boolean }> {
   const half = NEAR + 160, fine = loadOsm(f, half).then((o) => (o.ways.some(rideable) ? o : null)).catch((e: Error) => e), tiles = await loadTiles(f, half).catch((e: Error) => e), t = tiles instanceof Error ? null : pickTurn(tiles.ways, 0, 0, 45, { hint, side }) ?? pickTurn(tiles.ways, 0, 0, 130, { hint, side });
   const o = await fine; if (o && !(o instanceof Error)) {
     const h = t ? { from: t.from, to: t.to } : hint, u = t ? pickTurn(o.ways, t.at[0], t.at[1], 30, { hint: h, side }) : pickTurn(o.ways, 0, 0, 130, { hint, side }), off = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
-    if (u && (!t || (off(u.from, t.from) < 0.7 && off(u.to, t.to) < 0.7 && Math.hypot(u.at[0] - t.at[0], u.at[1] - t.at[1]) < 30))) return { turn: u, osm: o }; if (t) return { turn: t, osm: o };
+    if (u && (!t || (!otherWay(t, u.left) && off(u.from, t.from) < 0.7 && off(u.to, t.to) < 0.7 && Math.hypot(u.at[0] - t.at[0], u.at[1] - t.at[1]) < 30))) return { turn: u, osm: o }; if (t) return { turn: t, osm: o };
   }
-  if (t && !(tiles instanceof Error)) return { turn: t, osm: tiles }; if (tiles instanceof Error) throw o instanceof Error ? o : tiles; throw new Error('There is no road here. Pick a spot on a road.');
+  if (t && !(tiles instanceof Error)) return { turn: t, osm: tiles, coarse: true }; if (tiles instanceof Error) throw o instanceof Error ? o : tiles; throw new Error('There is no road here. Pick a spot on a road.');
 }
 
 /** `hint` holds the headings of a turn picked on the map, to tell apart several turns at one junction. */
 export async function loadPlace(lat: number, lon: number, say: (t: string, f: number) => void, hint?: Hint): Promise<Place> {
   const f = new Frame(lat, lon), traffic = driveSide(lat, lon); say('Reading the roads', 0.04);
-  const ground = terrain(f), src = pickImagery(f); ground.catch(() => {}); const { turn, osm } = await findTurn(f, hint, traffic), drive = osm.ways.filter(rideable), best = turn.way;
+  const ground = terrain(f), src = pickImagery(f); ground.catch(() => {}); const { turn, osm, coarse } = await findTurn(f, hint, traffic), drive = osm.ways.filter(rideable), best = turn.way;
   const [width, widthKnown] = roadWidth(best.tags), half = width / 2, [surface, surfaceKnown] = surfaceOf(best.tags);
   say('Loading terrain', 0.16); const dem = await ground, lidar = dem.bestRes < 1.3, soft = dem.bestRes < 1.3 ? 4000 : dem.bestRes < 6 ? 60000 : 2.5e6; say('Fitting the road to the terrain', 0.3);
   const cl = roadLine(turn, NEAR - 12); let { x, y } = cl, bankM: Float64Array | null = null, quality = 0, shift = 0;
@@ -87,8 +87,8 @@ export async function loadPlace(lat: number, lon: number, say: (t: string, f: nu
   // no painted centre line where all lanes run one way, or across a junction
   road.centre = turn.kind !== 'corner' && !road.oneway && !/no/.test(best.tags.lane_markings ?? '') && road.half > 2.4 && !/service|track|residential|living/.test(best.tags.highway) && surface !== 'sett' && surface !== 'gravel'; road.edge = (road.centre || (road.oneway && road.half > 2.4 && surface !== 'sett' && surface !== 'gravel')) && /motorway|trunk|primary|secondary/.test(best.tags.highway);
   const nr = nearest(road, turn.at[0], turn.at[1], -1, { i: 0, t: 0, d: 0, dist: 0 }), at = nr.i, c = findCorner(road, at, 12);
-  // a road through a car park or an archway: leave out what stands over it, or the rider would see only walls
-  const over = (w: (typeof osm.areas)[number]) => { if (!w.tags.building) return false; for (let i = 0; i < road.n; i += 2) if (inArea(w, road.x[i], road.y[i])) return true; return false; }; osm.areas = osm.areas.filter((w) => !over(w));
+  // a road under a building: a short passage gets an archway, under anything longer the rider would see only walls
+  const over = (w: (typeof osm.areas)[number]) => { if (!w.tags.building) return false; let m = 0; for (let i = 0; i < road.n; i += 2) for (const d of [0, road.hw[i], -road.hw[i]]) if (inArea(w, road.x[i] - Math.sin(road.hdg[i]) * d, road.y[i] + Math.cos(road.hdg[i]) * d)) { m += 2; break; } w.through = m > 0; return m > 40; }; osm.areas = osm.areas.filter((w) => !over(w));
   // the other roads, only where they run apart from the one being ridden
   const side: SideRoad[] = []; for (const w of drive) {
     const [paved] = surfaceOf(w.tags), hw = roadWidth(w.tags)[0] / 2, runs: [number, number][][] = []; let run: [number, number][] = [], last: [number, number] | null = null;
@@ -96,9 +96,9 @@ export async function loadPlace(lat: number, lon: number, say: (t: string, f: nu
     for (const l of runs) { let L = 0; for (let i = 1; i < l.length; i++) L += Math.hypot(l[i][0] - l[i - 1][0], l[i][1] - l[i - 1][1]); if (L < 6) continue; try { side.push({ path: buildPath(l.map((p) => p[0]), l.map((p) => p[1]), hw, dem.height, 2, 1, undefined, 0, soft), cls: w.tags.highway, paved: paved !== 'gravel' }); } catch { /* degenerate way */ } }
   }
   const alt = dem.base + dem.height(road.x[c.apex], road.y[c.apex]), i0 = Math.max(0, c.start - 10), i1 = Math.min(road.n - 1, c.end + 10), grade = (road.z[i1] - road.z[i0]) / (i1 - i0), bankPk = Math.max(...Array.from(road.bank.slice(c.start, c.end + 1), Math.abs));
-  const [na, nb] = turn.names, name = turn.kind === 'corner' && na && nb && na !== nb ? `${na} into ${nb}` : best.tags.name ? best.tags.name + (best.tags.ref ? ` (${best.tags.ref})` : '') : (lat && passNear(lat, lon)) || (best.tags.ref ? `Road ${best.tags.ref}` : 'Unnamed road');
+  const [na, nb] = turn.names, name = turn.kind === 'roundabout' && !best.tags.name ? 'Roundabout' : turn.kind === 'corner' && na && nb && na !== nb ? `${na} into ${nb}` : best.tags.name ? best.tags.name + (best.tags.ref ? ` (${best.tags.ref})` : '') : (lat && passNear(lat, lon)) || (best.tags.ref ? `Road ${best.tags.ref}` : 'Unnamed road');
   return { name, frame: f, dem, osm, road, cornerAt: c.apex, surface, surfaceKnown, side, cls: best.tags.highway, kind: turn.kind, near, mid, far, lidar: !!bankM, altitude: alt, traffic,
-    credit: ['Roads © OpenStreetMap contributors (ODbL)', 'Terrain: Mapterhorn and its national sources', `Aerial photo: ${im.credit}`],
+    credit: [`Roads © OpenStreetMap contributors (ODbL)${coarse ? ', © OpenMapTiles, OpenFreeMap' : ''}`, 'Terrain: Mapterhorn and its national sources', `Aerial photo: ${im.credit}`],
     facts: [
       { label: 'Radius', value: `${c.radius.toFixed(0)} m`, how: 'derived' }, { label: 'Turn', value: `${((c.angle * 180) / Math.PI).toFixed(0)}° ${c.left ? 'left' : 'right'}`, how: 'derived' },
       { label: 'Gradient', value: `${(Math.abs(grade) * 100).toFixed(1)}% ${grade > 0 ? 'up' : 'down'}`, how: 'measured' }, { label: 'Banking', value: `up to ${(bankPk * 100).toFixed(1)}%`, how: bankM ? 'measured' : 'estimated' },

@@ -28,7 +28,7 @@ describe('what to change after a ride', () => {
       const o = nearest(r.s.line, q.pose[0], q.pose[1], -1, { i: 0, t: 0, d: 0, dist: 0 }); if (Math.abs(o.d) < 1.5) continue; n++; expect(m, `${ROADS[i].name} ${o.d.toFixed(1)}`).toBeTruthy(); expect(m![2]).toBe(o.d > 0 ? 'left' : 'right'); expect(Math.abs(Number(m![1]) - Math.abs(o.d))).toBeLessThan(0.6); }
     expect(n).toBeGreaterThan(2);
   }, 60000);
-  it('says so when braking late went well', () => { for (const i of [3, 15, 18]) { const r = follow(i, false, { late: 10, delay: 0.05 }); expect(r.s.outcome, ROADS[i].name).toBe('made it'); expect(told(r).join(' '), ROADS[i].name).not.toMatch(/kept to the plan/); } expect(told(follow(3, false, { late: 10, delay: 0.05 }))[0]).toMatch(/^You braked (9|10|11) m late and it still held/); }, 60000);
+  it('says so when braking late went well', () => { for (const i of [3, 15, 18]) { const r = follow(i, false, { late: 10, delay: 0.05 }); expect(r.s.outcome, ROADS[i].name).toBe('made it'); expect(told(r).join(' '), ROADS[i].name).not.toMatch(/kept to the plan/); } /* the delay adds more than a metre to the ten */ expect(told(follow(3, false, { late: 10, delay: 0.05 }))[0]).toMatch(/^You braked (10|11|12) m late and it still held/); }, 60000);
   it('says at most two things', () => { for (const i of [1, 13, 20]) { const t = told(follow(i, false)); expect(t.length).toBeGreaterThan(0); expect(t.length).toBeLessThan(3); } }, 60000);
 });
 
