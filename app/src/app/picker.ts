@@ -9,6 +9,7 @@ import { Frame, type Osm } from '../world/geo'; import { driveSide } from '../wo
 maplibregl.setWorkerUrl(workerUrl);
 /** Map zoom from which single turns can be told apart. */
 const CLOSE = 11.5;
+const ASK = 'Pick any turn on the map, or start from one of these.';
 interface Found { t: Turn; lat: number; lon: number; line: [number, number][]; /** further away than the pointer reaches */ far: boolean }
 /** Map where the rider picks a turn: the one under the pointer lights up, a click rides it. */
 export class Picker {
@@ -16,7 +17,7 @@ export class Picker {
   private cards: Cards;
   constructor(private choose: (lat: number, lon: number, hint?: Hint) => void) {
     this.cards = new Cards({ pick: (b, name) => { this.select(b.lat, b.lon, name, b.hint); if (this.map) flyToBend(this.map, b); }, ride: (b) => this.choose(b.lat, b.lon, b.hint) });
-    this.holder = h('div', { class: 'map' }); this.go = h('button', { class: 'primary', type: 'button', disabled: true, onclick: () => this.at && this.choose(...this.at, this.hint) }, 'Ride this turn'); this.note = h('p', { class: 'note', 'aria-live': 'polite' }, 'Click any turn on the map, or start from one of these.');
+    this.holder = h('div', { class: 'map' }); this.go = h('button', { class: 'primary', type: 'button', disabled: true, onclick: () => this.at && this.choose(...this.at, this.hint) }, 'Ride this turn'); this.note = h('p', { class: 'note', 'aria-live': 'polite' }, ASK);
     const box = h('input', { type: 'search', placeholder: 'Town, pass or road', 'aria-label': 'Search the map', autocomplete: 'off' }), hits = h('div', { class: 'hits' }); let timer = 0, turn = 0;
     box.addEventListener('input', () => { clearTimeout(timer); const q = box.value.trim(); if (q.length < 3) { hits.replaceChildren(); return; } timer = window.setTimeout(async () => { const me = ++turn; try { const r = await fetch(`/geo/search?q=${encodeURIComponent(q)}`), j = await r.json(); if (me !== turn) return; const rows = (j.features ?? []).map((f: any) => { const p = f.properties, [lon, lat] = f.geometry.coordinates; return h('button', { type: 'button', class: 'place', onclick: () => { hits.replaceChildren(); box.value = p.name ?? ''; this.map?.flyTo({ center: [lon, lat], zoom: 15, duration: 1600 }); } }, h('span', {}, p.name ?? 'Unnamed'), h('small', {}, [p.state, p.country].filter(Boolean).join(', '))); }); hits.replaceChildren(...(rows.length ? rows : [h('p', { class: 'note' }, 'Nothing found with that name')])); } catch { if (me === turn) hits.replaceChildren(h('p', { class: 'note' }, 'Search is not answering right now')); } }, 320); });
     const list = this.cards.el;
@@ -48,9 +49,9 @@ export class Picker {
   }
   /** One click is enough: it rides the turn, or says why it cannot. */
   private async click(lat: number, lon: number) {
-    const m = this.map!; if (m.getZoom() < CLOSE) { m.flyTo({ center: [lon, lat], zoom: 14.5, duration: 1100 }); this.say('Zoomed in. Now click the turn you want.'); return; }
+    const m = this.map!; if (m.getZoom() < CLOSE) { m.flyTo({ center: [lon, lat], zoom: 14.5, duration: 1100 }); this.say('Zoomed in. Now pick the turn you want.'); return; }
     const me = ++this.turn; let f: Found | null; try { f = await this.find(lat, lon); } catch { this.say('The map did not load here. Try again in a moment.', true); return; } if (me !== this.turn && !f) return;
-    if (!f) { this.say('No road there. Click a turn on a road.'); return; } if (f.t.kind === 'straight') { this.say('That road is straight here. Click a turn.'); return; } const hint = { from: f.t.from, to: f.t.to }; this.show(f);
+    if (!f) { this.say('No road there. Pick a turn on a road.'); return; } if (f.t.kind === 'straight') { this.say('That road is straight here. Pick a turn.'); return; } const hint = { from: f.t.from, to: f.t.to }; this.show(f);
     if (f.far) { this.select(f.lat, f.lon, 'Nearest turn', hint); this.say(`That part is straight. The nearest turn is marked: ${describe(f.t)}.`); return; }
     this.mark?.remove(); this.mark = null; this.choose(f.lat, f.lon, hint);
   }

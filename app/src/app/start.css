@@ -2,7 +2,7 @@
 .picker { position: fixed; inset: 0; display: grid; grid-template-columns: clamp(340px, 47vw, 780px) minmax(0, 1fr); }
 .picker aside { background: var(--deep); display: flex; flex-direction: column; min-height: 0; min-width: 0; container-type: inline-size; }
 .picker header { position: relative; padding: 20px 24px 16px; display: grid; grid-template-columns: 1fr; gap: 16px 24px; align-items: center; }
-.picker header .note { margin-top: -8px; }
+.picker header .note { margin-top: -8px; scroll-margin: 16px; }
 .search { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; background: var(--raise); border-radius: 8px; color: var(--ink3); }
 .search:focus-within { outline: 2px solid var(--amber-ink); }
 .search input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; font: inherit; color: var(--ink); }
@@ -101,4 +101,6 @@
   .loading > div { width: auto; margin: 0 24px 40px; } .about { gap: 16px; } .about h1 { font-size: 36px; line-height: 38px; } .about dl { gap: 12px 24px; } .about dd { font-size: 20px; line-height: 24px; }
   .loading > .shape { right: 50%; top: 0; translate: 50% 0; width: 58vh; height: 58vh; }
 }
+/* iPhones zoom the whole page when a text box with smaller letters gets the focus */
+@media (max-width: 720px), (pointer: coarse) { .search input { font-size: 16px; } }
 @media (prefers-reduced-motion: reduce) { .card .shape .turn, .loading > .shape { animation: none !important; } }
