@@ -1,7 +1,7 @@
 import type { Sample } from '../sim';
 import type { RoadPath } from '../world/road';
 import type { P3, Sight } from './sight';
-import { fallen, type Moment } from './tripods';
+import { fallen, LAST, type Moment } from './tripods';
 
 /**
  * Cuts a finished ride like a film. Every shot is a plain function of the ride's own clock, so
@@ -57,9 +57,14 @@ export class Track {
     }
   }
   private lost = new Map<P3, Float64Array>();
-  /** 1 where the bike lies hidden from a place and the rider does not, eased over a second or so. */
+  /** 1 where a place should follow the rider instead of the bike, eased over a second or so. While they lie close together both fit in the picture; after that it keeps to one of them for as long as it can. */
   private alone(at: P3): Float64Array {
-    let a = this.lost.get(at); if (a) return a; const n = this.n, raw = new Float64Array(n), sm = this.ride.samples; let on = 0; for (let i = 0; i < n; i++) { if (i % 8 === 0) { const m = sm[i].body ? this.marks(sm[i].t) : null; if (!m) on = 0; else { const b = (this.s.clear(at, m[0]) + this.s.clear(at, m[1]) + this.s.clear(at, m[2])) / 3, r = (this.s.clear(at, m[3]) + this.s.clear(at, m[4])) / 2; const far = Math.hypot(m[3][0] - m[0][0], m[3][1] - m[0][1]) > 6 ? 0.35 : 0; on = r > 0.5 && b < (on ? 0.7 : 0.4) + far * (on ? 0.7 : 1) ? 1 : 0; } } raw[i] = on; }
+    let a = this.lost.get(at); if (a) return a; const n = this.n, raw = new Float64Array(n), sm = this.ride.samples, J = Math.ceil(n / 8), back = new Uint8Array(J * 2); let B = 0, R = -1e9;
+    for (let j = 0; j < J; j++) { // the best way through, where every change of mind costs as much as losing sight for half a second
+      const q = sm[j * 8], m = q.body ? this.marks(q.t) : null; let b = 1, r = -9; if (m) { const see = (l: P3[]) => { const v = l.reduce((v, p) => v + this.s.clear(at, p), 0) / l.length; return (v < 0.55 ? v * 0.4 : v) * (1 - cl((Math.hypot(l[0][0] - at[0], l[0][1] - at[1]) - 12) / 60, 0, 0.5)); }; b = see(m.slice(0, 3)); r = see(m.slice(3)); if (Math.hypot(m[3][0] - m[0][0], m[3][1] - m[0][1]) < 6) b = Math.max(b, r); b += 0.05; }
+      const w = j === J - 1 ? LAST : 1, b0 = B, r0 = R; back[j * 2] = r0 - 4 > b0 ? 1 : 0; back[j * 2 + 1] = b0 - 4 > r0 ? 0 : 1; B = Math.max(b0, r0 - 4) + b * w; R = Math.max(r0, b0 - 4) + r * w;
+    }
+    for (let j = J - 1, on = R > B ? 1 : 0; j >= 0; j--) { raw.fill(on, j * 8, j * 8 + 8); on = back[j * 2 + on]; }
     const c = new Float64Array(n + 1); for (let i = 0; i < n; i++) c[i + 1] = c[i] + raw[i]; a = new Float64Array(n); for (let i = 0; i < n; i++) { const p = Math.max(0, i - 30), q = Math.min(n - 1, i + 30), x = (c[q + 1] - c[p]) / (q - p + 1); a[i] = x * x * (3 - 2 * x); } this.lost.set(at, a); return a;
   }
   /** Middle of the bike and its rider, and how far apart they are, so both stay in the picture after a fall. */

@@ -25,7 +25,7 @@ export class Cameras {
   private trees: Tree[] = []; private around: Tree[] | null = null; private near0 = new THREE.Vector3(1e9, 1e9, 0); private dodge = 0; private side2 = 0; private side3 = 1; private close = 1; private aim = 0; private both = 0; private pick = 0; private two = false;
   private sight: Sight | null = null; private spots0: Tree[] = []; private road: RoadPath | null = null; private spots: Posts | null = null; private bend = { start: 0, end: 0 };
   // what is being played: where the bike is along the road, the fall if there is one, and the cut film
-  private film_: { samples: Sample[]; n: number; fall: { from: number; at: P3 }[] | null; shots: Shot[] | null; track: Track | null; calm: boolean } | null = null; private T = 0; private station = -1; private shot: Shot | null = null; private stood: P3 | null = null;
+  private film_: { samples: Sample[]; n: number; fall: { from: number; at: P3 }[] | null; /** The bike has come to rest in a live ride */ still: boolean; shots: Shot[] | null; track: Track | null; calm: boolean } | null = null; private T = 0; private station = -1; private shot: Shot | null = null; private stood: P3 | null = null;
   constructor(private cam: THREE.PerspectiveCamera, private height: (x: number, y: number) => number) {}
 
   /** Learn the bend and what stands around it. Where to film from is worked out when a view first asks for it. */
@@ -40,12 +40,14 @@ export class Cameras {
   /** Say what is being played, before every update. `live` rides are still being ridden, so nothing about their future is known. */
   film(f: Film, T: number, live: boolean, calm: boolean) {
     const sm = f.samples, n = live ? -1 : sm.length; if (!sm.length || !this.road) return; this.T = T; this.sight ??= new Sight(this.height, this.spots0, this.inside, f.solids);
-    if (!this.film_ || this.film_.samples !== sm || this.film_.n !== n || this.film_.calm !== calm) this.film_ = { samples: sm, n, fall: null, shots: null, track: null, calm };
+    if (!this.film_ || this.film_.samples !== sm || this.film_.n !== n || this.film_.calm !== calm) this.film_ = { samples: sm, n, fall: null, still: false, shots: null, track: null, calm };
     let a = 0, b = sm.length - 1; while (b - a > 1) { const m = (a + b) >> 1; if (sm[m].t <= T) a = m; else b = m; } const q = sm[a], down = f.crashAt > 0 && q.pose[15] > 0;
     if (!down) this.station = q.s / f.road.ds; else if (this.station < 0 || !this.init) this.station = (sm.find((p) => p.pose[15] > 0) ?? q).s / f.road.ds;
     // the chosen bend is worked out on its first picture, not when someone picks the view, and the rest of the road a piece at a time
     const D = f.road.ds, ahead = live ? this.station + 200 / D : sm[sm.length - 1].s / D; this.posts.ready(this.station, this.mode === 'roadside' ? ahead : this.station);
     if (this.mode === 'roadside' && f.crashAt > 0 && !this.film_.fall) this.film_.fall = this.after(f, live);
+    // where the bike stops in a live ride was a guess, so once it lies still, look again whether it can be seen
+    if (this.mode === 'roadside' && live && down && !this.film_.still && this.film_.fall?.length && q.v < 0.5 && T > f.crashAt + 1) { this.film_.still = true; const l = this.film_.fall, now = l[l.length - 1].at, at = fallen(new Track(f, this.sight).moments(T - 0.2, T), this.sight, now)[0].at; if (at !== now) l.push({ from: T, at }); }
     if (this.mode === 'replay' && !live && !this.film_.shots) { const d = direct(f, this.sight!, this.posts.pods(sm[0].s / D, sm.reduce((m, p) => Math.max(m, p.s), 0) / D), calm); this.film_.shots = d.shots; this.film_.track = d.track; }
   }
   /** After a crash the bike leaves the road, so the tripod may have to move. While the ride is still going on nobody knows where the bike will stop, and its speed gives a guess. */
@@ -61,11 +63,13 @@ export class Cameras {
     let best = 0, bs = 1e9, near = 1; for (const q of [1, 0.55]) for (const a of [0, 0.4, -0.4, 0.8, -0.8, 1.25, -1.25, 1.75, -1.75, 2.4, -2.4, Math.PI]) {
       const ex = -Math.cos(h + a) * d * q, ey = -Math.sin(h + a) * d * q; let s = Math.abs(a) * 0.2 + Math.abs(turn(a - this.dodge)) * 0.25 + (Math.abs(a - this.side2) < 0.01 && q === this.side3 ? -0.6 : 0) + (q < 1 ? 0.6 : 0); // staying put beats a slightly better place
       for (const t of this.around) { const f = cl(((t.x - at.x) * ex + (t.y - at.y) * ey) / (d * d * q * q), 0, 1), gap = Math.hypot(at.x + ex * f - t.x, at.y + ey * f - t.y) - t.r - 0.3; if (gap < 0) s += f < 0.08 ? 0.3 : 1 + f - gap * 0.3; }
-      const g = this.height(at.x + ex, at.y + ey) - at.z; if (g > 1) s += g * 0.4; if (this.sight) { const e: P3 = [at.x + ex, at.y + ey, Math.max(at.z + high, at.z + g + 0.55)]; s += 2.5 * (1 - Math.max(...down.map((p) => this.sight!.clear(e, p)))); if (down[1]) s += 1.6 * cl(this.fit(e, down[0], down[1]).need / 0.5 - 1, 0, 1); } if (s < bs) { bs = s; best = a; near = q; } }
+      const g = this.height(at.x + ex, at.y + ey) - at.z; if (g > 1) s += g * 0.4; if (this.sight) { const e: P3 = [at.x + ex, at.y + ey, Math.max(at.z + high, at.z + g + 0.55)]; const v = down.map((p) => this.shows(e, p)); s += 1.9 * (1 - Math.max(...v)) + 0.9 * (1 - Math.min(...v)); if (down[1]) s += 1.6 * cl(this.fit(e, down[0], down[1]).need / 0.5 - 1, 0, 1); } if (s < bs) { bs = s; best = a; near = q; } }
     this.side3 = near;
     return (this.side2 = best);
   }
 
+  /** How much of a bike or a rider lying at `p` can be seen, judged at three heights because the band of a guardrail hides only one of them. */
+  private shows(e: P3, p: P3): number { const s = this.sight; return s ? (s.clear(e, [p[0], p[1], p[2] - 0.2]) + s.clear(e, [p[0], p[1], p[2] + 0.1]) + s.clear(e, [p[0], p[1], p[2] + 0.45])) / 3 : 1; }
   /** Which way to look from `e` to have both places in the picture, and how wide the lens has to be for it (tangent of half its angle). */
   private fit(e: P3, a: P3, b: P3): { look: THREE.Vector3; need: number } {
     const A = new THREE.Vector3(a[0] - e[0], a[1] - e[1], a[2] - e[2]), B = new THREE.Vector3(b[0] - e[0], b[1] - e[1], b[2] - e[2]), la = Math.max(1, A.length()), lb = Math.max(1, B.length()), look = A.clone().divideScalar(la).add(B.clone().divideScalar(lb)); if (look.length() < 0.3) return { look, need: 9 }; look.normalize();
@@ -86,9 +90,9 @@ export class Cameras {
     const clear = (p: THREE.Vector3, h = 0.55) => { const g = this.height(p.x, p.y) + h; if (p.z < g) p.z = g; };
     // once bike and rider lie apart, turn and widen the picture so that it holds both; if it cannot, look at the one that is not behind the leaves
     const either = (wide: number) => {
-      if (!fall?.rider) return; const e0: P3 = [P.x, P.y, P.z], B: P3 = [b.x, b.y, b.z + 0.2], M: P3 = [fall.rider.x, fall.rider.y, fall.rider.z + 0.2], see = (p: P3) => this.sight?.clear(e0, p) ?? 1, bike = see(B), man = see(M);
-      const seen = this.pick ? man : bike; if (seen < 0.4 && Math.max(bike, man) > seen + 0.3) this.pick = 1 - this.pick; this.aim += (this.pick - this.aim) * e(2.5);
-      const q = this.fit(e0, B, M); this.two = q.need < (this.two ? wide * 1.12 : wide * 0.95) && Math.min(bike, man) > (this.two ? 0.1 : 0.3); this.both += ((this.two ? 1 : 0) - this.both) * e(2.5); const d = P.distanceTo(T), one = new THREE.Vector3(...B).lerp(new THREE.Vector3(...M), this.aim).sub(P).normalize(), w = this.wide;
+      if (!fall?.rider) return; const e0: P3 = [P.x, P.y, P.z], B: P3 = [b.x, b.y, b.z + 0.2], M: P3 = [fall.rider.x, fall.rider.y, fall.rider.z + 0.2], see = (p: P3) => this.shows(e0, p), bike = see(B), man = see(M);
+      const seen = this.pick ? man : bike; if (!this.init) this.pick = man > bike + 0.2 ? 1 : 0; else if (seen < 0.55 && Math.max(bike, man) > seen + 0.35) this.pick = 1 - this.pick; this.aim += (this.pick - this.aim) * e(2.5);
+      const q = this.fit(e0, B, M); this.two = q.need < (this.two ? wide * 1.12 : wide * 0.95) && Math.min(bike, man) > (this.two ? 0.5 : 0.65); this.both += ((this.two ? 1 : 0) - this.both) * e(2.5); const d = P.distanceTo(T), one = new THREE.Vector3(...B).lerp(new THREE.Vector3(...M), this.aim).sub(P).normalize(), w = this.wide;
       T.sub(P).divideScalar(d || 1).lerp(one.lerp(q.look, this.both).normalize(), w).normalize().multiplyScalar(d).add(P); const t = Math.tan(fov / 2 / DEG); fov = 2 * Math.atan(t + (Math.max(t, Math.min(q.need, wide * 1.12)) - t) * w * this.both) * DEG;
     };
     // a narrow picture, as on a phone held upright, needs a wider lens
@@ -97,7 +101,7 @@ export class Cameras {
     const round = (h: number, d: number, high: number) => { if (!fall) { this.side2 = this.dodge = 0; this.side3 = this.close = 1; return; } this.dodge += turn(this.swing(this.at, h, d, [[b.x, b.y, b.z + 0.2], ...(fall.rider ? [[fall.rider.x, fall.rider.y, fall.rider.z + 0.2] as P3] : [])], high) - this.dodge) * e(2.6); this.close += (this.side3 - this.close) * e(2.6); };
     if (mode === 'rider') fov = this.helmet(rig, f, lean, fall, e);
     else {
-      if (mode === 'chase') { let d = 4.3 + speed * 0.035 + this.wide * (0.9 + cl(gap * 0.55, 0, 5) * (1 - this.aim)); round(this.hdg + this.yaw, d, 1.9); d *= this.close; const h = this.hdg + this.yaw + this.dodge; free((q) => { P.set(this.at.x - Math.cos(h) * d * q, this.at.y - Math.sin(h) * d * q, this.vz + 1.02 + this.wide * (0.75 + cl(gap * 0.12, 0, 1.2))); clear(P); }); const lead = 1.2 * (1 - this.wide); T.set(this.at.x + Math.cos(this.hdg) * lead, this.at.y + Math.sin(this.hdg) * lead, this.at.z + 0.36);
+      if (mode === 'chase') { let d = 4.3 + speed * 0.035 + this.wide * (0.9 + cl(gap * 0.55, 0, 5) * (1 - this.aim)); round(this.hdg + this.yaw, d, 1.77 + cl(gap * 0.12, 0, 1.2)); d *= this.close; const h = this.hdg + this.yaw + this.dodge; free((q) => { P.set(this.at.x - Math.cos(h) * d * q, this.at.y - Math.sin(h) * d * q, this.vz + 1.02 + this.wide * (0.75 + cl(gap * 0.12, 0, 1.2))); clear(P); }); const lead = 1.2 * (1 - this.wide); T.set(this.at.x + Math.cos(this.hdg) * lead, this.at.y + Math.sin(this.hdg) * lead, this.at.z + 0.36);
         fov = 50 + cl(speed * 0.35, 0, 10); either(0.66); roll = this.roll * 0.12; }
       else if (mode === 'orbit') { const o = this.orbit, a = o.a + this.face; free((q) => { P.set(b.x + Math.cos(a) * Math.cos(o.e) * o.d * q, b.y + Math.sin(a) * Math.cos(o.e) * o.d * q, b.z + 0.1 + Math.sin(o.e) * o.d * q); clear(P, 0.25); }); T.set(b.x, b.y, b.z + 0.1); fov = 42; }
       else if (mode === 'drone') { round(this.hdg + 0.35, 13, 9.5); const h = this.hdg + 0.35 + this.dodge, d = 13 * this.close; free((q) => { P.set(this.at.x - Math.cos(h) * d * q, this.at.y - Math.sin(h) * d * q, this.vz + 9.5 + (1 - q) * 5); clear(P, 3); }); T.set(this.at.x + Math.cos(this.hdg) * 4, this.at.y + Math.sin(this.hdg) * 4, this.at.z); fov = 48; either(0.66); }

@@ -9,6 +9,8 @@ export interface Coverage { legs: Leg[]; pods: P3[] }
 const cl = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
 /** Metres before and after the bend that belong to the ride. */
 export const BEFORE = 110, AFTER = 45;
+/** How many ordinary moments the last one of a fall counts for: it is the picture that stays on the screen. */
+export const LAST = 8;
 /** Heights above the road that stand for the bike: engine, tank, rider's head. */
 const BODY = [0.45, 1, 1.55];
 /** How good the bike looks from `d` metres: not so close that the camera has to whip round, not so far that the bike is a dot. */
@@ -96,10 +98,12 @@ export interface Moment { t: number; v: number; marks: P3[] }
  */
 export function fallen(m: Moment[], s: Sight, now?: P3): { from: number; at: P3 }[] {
   const end = m[m.length - 1], half = m[m.length >> 1], centres = [end.marks[0], half.marks[0], ...(end.marks[3] ? [end.marks[3]] : [])], a0 = Math.atan2(m[0].marks[0][1] - end.marks[0][1], m[0].marks[0][0] - end.marks[0][0]), gap = Math.max(1, Math.floor(m.length / 6));
-  const suits = (d: number, v: number) => (d < 1.6 ? -0.5 : d < 4 + v * 0.35 ? 0.55 + 0.3 * cl((d - 1.6) / 3, 0, 1) - cl(v * 0.03, 0, 0.4) : 1 - cl((d - 6) / 55, 0, 0.65)), rate = (p: Spot, all: boolean) => { let a = 0, n = 0; p.row = m.map((q, j) => { if (!all && j % gap && j !== m.length - 1) return 0; const ps = all ? q.marks : q.marks.filter((_, i) => i % 3 === 0); let v = 0, d = 1e9; for (const u of ps) { v += s.clear(p.at, u) / ps.length; d = Math.min(d, Math.hypot(u[0] - p.at[0], u[1] - p.at[1], u[2] - p.at[2])); } const w = v < 0.5 ? v * 1.2 - 0.8 : v * suits(d, q.v); a += w; n++; return w; }); p.sum = a / n - p.low; };
+  const suits = (d: number, v: number) => (d < 1.6 ? -0.5 : d < 4 + v * 0.35 ? 0.55 + 0.3 * cl((d - 1.6) / 3, 0, 1) - cl(v * 0.03, 0, 0.4) : 1 - cl((d - 6) / 55, 0, 0.65)), rate = (p: Spot, all: boolean) => { let a = 0, n = 0; p.row = m.map((q, j) => { if (!all && j % gap && j !== m.length - 1) return 0; const M = q.marks, part = (l: P3[]) => l.reduce((v, u) => v + s.clear(p.at, u), 0) / l.length; let v: number, d = 1e9; for (const u of M) d = Math.min(d, Math.hypot(u[0] - p.at[0], u[1] - p.at[1], u[2] - p.at[2]));
+    if (M.length < 4) v = part(all ? M : M.slice(0, 1)); else { const b = part(M.slice(0, all ? 3 : 1)), r = part(M.slice(3, all ? 5 : 4)), far = cl((Math.hypot(M[3][0] - M[0][0], M[3][1] - M[0][1]) - 6) / 6, 0, 1); v = (0.6 * b + 0.4 * r) * (1 - far) + (0.85 * Math.max(b, r) + 0.15 * Math.min(b, r)) * far; } // far apart, one of them will do
+    const much = j === m.length - 1 ? LAST : 1; const w = v < 0.5 ? v * 1.2 - 0.8 : v * suits(d, q.v); a += w * much; n += much; return w; }); p.sum = a / n - p.low; };
   let spots: Spot[] = []; for (const c of centres) for (const d of [2.6, 4.2, 6.5, 9, 13]) for (let k = 0; k < 16; k++) for (const h of [0.8, 1.9, 4]) { const a = a0 + (k * Math.PI) / 8, x = c[0] + Math.cos(a) * d, y = c[1] + Math.sin(a) * d, at: P3 = [x, y, Math.max(s.ground(x, y), c[2] - 1.5) + h]; if (!s.inside?.(...at) && s.room(...at) > 0.45) spots.push({ at, low: h * 0.015, row: [], sum: 0 }); }
   for (const p of spots) rate(p, false); const keep = new Set([...spots].sort((a, b) => b.sum - a.sum).slice(0, 24)); m.forEach((_, j) => { if (j % gap === 0 || j === m.length - 1) [...spots].sort((a, b) => b.row[j] - a.row[j] || b.sum - a.sum).slice(0, 3).forEach((p) => keep.add(p)); });
   spots = [...keep]; if (now) spots.unshift({ at: now, low: -0.08, row: [], sum: 0 }); if (!spots.length) return [{ from: m[0].t, at: [end.marks[0][0], end.marks[0][1], end.marks[0][2] + 7] }]; for (const p of spots) rate(p, true);
-  const step = m.length > 1 ? (end.t - m[0].t) / (m.length - 1) : 0.2, best = choose(spots, m.map((_, j) => (j ? 1 : 5)), 1.1 / Math.max(0.05, step), m.length), out: { from: number; at: P3 }[] = [];
+  const step = m.length > 1 ? (end.t - m[0].t) / (m.length - 1) : 0.2, best = choose(spots, m.map((_, j) => (!j ? 5 : j === m.length - 1 ? LAST : 1)), 1.1 / Math.max(0.05, step), m.length), out: { from: number; at: P3 }[] = [];
   best.way.forEach((k, j) => { const p = best.use[k]; if (out.at(-1)?.at !== p.at && (!out.length || p.row[j] > 0.3)) out.push({ from: m[j].t, at: p.at }); }); return out; // never cut to a place before it has a view
 }
