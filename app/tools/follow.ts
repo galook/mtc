@@ -1,0 +1,4 @@
+// Every real bend both ways by someone who only follows the cues: bun tools/follow.ts [delay] [part/of]; T=1 lists the cues, C='{"water":0.5}' sets conditions
+import { ROADS } from '../tests/roads'; import { follow } from '../tests/follow'; import { advise } from '../src/app/cues'; const [part, of] = (process.argv[3] ?? '0/1').split('/').map(Number); let ok = 0, n = 0;
+for (let i = part; i < ROADS.length; i += of) for (const back of [false, true]) { const { s, cues, asked } = follow(i, back, { delay: Number(process.argv[2] ?? 0.3), c: JSON.parse(process.env.C ?? '{}'), log: process.env.T ? console.log : undefined }); n++; if (s.outcome === 'made it') ok++; console.log(`${ROADS[i].name} ${back ? 'back' : 'there'}: ${s.outcome} ${s.time.toFixed(1)} s. ${advise({ samples: s.samples, asked, line: s.line, zones: cues.zones, ds: s.road.ds, outcome: s.outcome, cause: s.cause }).join(' ')}`); }
+console.log(`${ok}/${n}`);

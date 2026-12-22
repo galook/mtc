@@ -1,6 +1,7 @@
 import '@fontsource/barlow/latin-400.css'; import '@fontsource/barlow/latin-ext-400.css'; import '@fontsource/barlow/latin-500.css'; import '@fontsource/barlow/latin-ext-500.css'; import '@fontsource/barlow-semi-condensed/latin-500.css'; import '@fontsource/barlow-semi-condensed/latin-ext-500.css'; import './style.css';
 import * as THREE from 'three/webgpu';
 import { h, icon, segmented } from './app/dom';
+import { Coach } from './app/coach';
 import { menu, RideScreen } from './app/layout';
 import { Panel, type Change } from './app/panel';
 import { Picker } from './app/picker';
@@ -55,6 +56,9 @@ const ride = h('div', { class: 'ride', hidden: true }), card = new ResultCard({ 
 const layout = new RideScreen({ ride, canvas, hud, hint, dock, credit, time, settings: panel.el, data: tele, card, toMap: () => toMap(), hide: () => panels() }), stage = layout.el;
 document.body.append(ride, picker.el, loading);
 
+const coach = new Coach(view, () => { begin(); canvas.focus(); });
+coach.mount(stage, dock);
+
 const boot = () => (booted ??= (async () => { await view.init(); await rig.load(applyConditions(c)); rig.colour('#a3130f'); shards.paint.set('#a3130f'); view.root.add(rig.group, path.mesh, oldPath.mesh, scars.mesh, shards.mesh); view.scene.add(fx.mesh, rain.mesh); })());
 const icons = () => { playB.replaceChildren(icon(playing ? 'pause' : 'play')); playB.setAttribute('aria-label', playing ? 'Pause' : 'Play'); playB.disabled = live; time.disabled = live; }, setCam = (v: CamMode) => { cam.set(v); lines(v !== 'chase' && v !== 'rider'); if (cams) { cams.mode = v; cams.yaw = 0; cams.cut(); } }, panels = () => { ride.classList.toggle('bare'); fit(); };
 const fit = () => { const b = stage.getBoundingClientRect(); if (b.width > 10) view.size(Math.round(b.width), Math.round(b.height), dpr); }; let dpr = Math.min(devicePixelRatio, 1.5); new ResizeObserver(() => booted && place && fit()).observe(stage);
@@ -96,7 +100,9 @@ async function begin(keep = false) {
 const rides = new Rides(); let extent: Extent = 'road', have = '', waiting = false;
 function start(at: number, keep: boolean) {
   rig.setup(applyConditions(c)); T = at; fx.clear(); lastFx = null; playing = true; hint.hidden = !live; hint.textContent = mode === 'assist' ? 'The rider balances. You set the speed and the line: W throttle, S brake, A and D move across the lane.' : 'A and D push the bars: press right to turn right. W throttle, S brake, Space rear brake, Q and E hang off.'; time.max = String(end()); icons(); report(); if (!keep) cams?.cut();
-  touch.begin(sim!.input, mode);
+  coach.begin(sim!, mode, place!, flip);
+  if (live) hint.hidden = true; // the card before the ride shows the keys
+  touch.begin(sim!.input, mode); // after the coach: by touch the hint says how to set off
 }
 const end = () => sim?.samples.at(-1)?.t ?? 0;
 function describe() { const w = c.water ? `${c.water.toFixed(1)} mm water` : 'dry'; return `${c.cornerSpeed ? `${c.cornerSpeed} km/h` : 'rider’s speed'}, ${MATERIALS[c.surface].label.toLowerCase()}, ${w}, tyres ${c.tyreT} °C`; }
@@ -153,7 +159,11 @@ const lines = (on: boolean) => { path.show = oldPath.show = on; path.mesh.visibl
 let last = 0, slow: number[] = [], rep = 0; const lid = { at: 2, until: 0, wait: 8000 };
 function frame(now: number) {
   const raw = (now - last) / 1000, dt = Math.min(0.06, raw); last = now; if (ride.hidden || !place || busy || !sim) return;
+  const held = live && coach.wait(dt), was = playing;
+  if (held) playing = false; // the player is not ready yet
   if (playing) { if (live) { read(dt); if (!sim.finished || T < doneAt()) { sim.advance(dt * rate); T = Math.max(0, sim.time - 1 / 60); time.max = String(end()); } else { live = false; playing = false; path.set(sim.samples, view.ground.surface, sim.road); icons(); report(); } if ((rep += dt) > 0.25) { rep = 0; report(); } } else { T += dt * rate; if (T >= end()) { T = end(); playing = false; icons(); } } }
+  if (held) playing = was;
+  coach.frame(T, dt, live, rate);
   show(dt); view.render();
   layout.update({ playing, live: live || waiting, t: T, sim });
   path.upTo(layout.shown);
@@ -167,4 +177,4 @@ view.r.init().catch(noGraphics);
 boot().then(() => lighten(view), () => {});
 boot().then(() => view.r.setAnimationLoop(frame)).catch((e) => { picker.say('This browser cannot start 3D graphics (it needs WebGPU or WebGL 2).', true); console.error(e); });
 const from = location.hash.slice(1).split(',').map(Number); if ((from.length === 2 || from.length === 4) && from.every(Number.isFinite)) open(from[0], from[1], from.length === 4 ? { from: from[2] / 57.2958, to: from[3] / 57.2958 } : undefined); else picker.open();
-if (import.meta.env.DEV) Object.assign(window as any, { app: { view, picker, rig, c, tele, panel, setCam, begin, changed, seek, open, layout, get sim() { return sim; }, get T() { return T; }, get dpr() { return dpr; }, pause: () => { playing = false; icons(); }, play: () => { playing = true; icons(); }, build, keep: () => (tele as any).keep.click(), mode: (m: Mode) => { who.set(m); mode = m; begin(); }, frame: () => { show(1 / 60); view.render(); } } });
+if (import.meta.env.DEV) Object.assign(window as any, { app: { view, picker, rig, c, tele, panel, setCam, begin, changed, seek, open, layout, get sim() { return sim; }, get T() { return T; }, get dpr() { return dpr; }, pause: () => { playing = false; icons(); }, play: () => { playing = true; icons(); }, build, coach, keep: () => (tele as any).keep.click(), mode: (m: Mode) => { who.set(m); mode = m; begin(); }, frame: () => { show(1 / 60); view.render(); } } });
