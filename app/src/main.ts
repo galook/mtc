@@ -4,11 +4,14 @@ import { h, icon, segmented } from './app/dom';
 import { Coach } from './app/coach';
 import { menu, RideScreen } from './app/layout';
 import { Panel, type Change } from './app/panel';
+import { Building } from './app/building';
 import { Picker } from './app/picker';
+import { recent } from './app/recent';
 import { ResultCard } from './app/result';
 import { overRoad } from './app/results';
 import { Telemetry, toRun } from './app/telemetry';
 import { canDraw, lighten, noGraphics } from './app/support';
+import { told } from './app/told';
 import { Touch } from './app/touch';
 import { MATERIALS, defaults, type Conditions } from './physics/conditions';
 import { Sound } from './audio/sound';
@@ -57,6 +60,7 @@ const panel = new Panel(c, (w) => changed(w), { map: () => toMap(), flip: () => 
 const ride = h('div', { class: 'ride', hidden: true }), card = new ResultCard({ again: () => { begin(); canvas.focus(); }, replay: () => { const v = cams?.mode ?? 'chase'; setCam('replay'); before = v; seek(0); playing = true; icons(); canvas.focus(); } });
 const layout = new RideScreen({ ride, canvas, hud, hint, dock, credit, time, settings: panel.el, data: tele, card, toMap: () => toMap(), hide: () => panels() }), stage = layout.el;
 document.body.append(ride, picker.el, loading);
+const building = new Building(loading, loadT, loadB);
 
 const coach = new Coach(view, () => { begin(); canvas.focus(); });
 coach.mount(stage, dock);
@@ -67,11 +71,13 @@ const icons = () => { playB.replaceChildren(icon(playing ? 'pause' : 'play')); p
 const fit = () => { const b = stage.getBoundingClientRect(); if (b.width > 10) view.size(Math.round(b.width), Math.round(b.height), dpr); }; let dpr = Math.min(devicePixelRatio, 1.5); new ResizeObserver(() => booted && place && fit()).observe(stage);
 
 async function open(la: number, lo: number, hint?: Hint) {
-  if (busy) return; busy = true; loading.hidden = false; const say = (t: string, f: number) => { loadT.textContent = t; loadB.style.transform = `scaleX(${f})`; }; say('Starting the graphics', 0.02);
+  if (busy) return; busy = true;
+  const say = building.start(la, lo, hint);
   try {
     const [p] = await Promise.all([loadPlace(la, lo, say, hint), boot()]); place = p; flip = false; c.surface = p.surface; c.traffic = p.traffic; c.patches = []; tele.forget(); ride.hidden = false; picker.close(); fit(); build(); await view.build(p, worldC(), say); cams = new Cameras(view.cam, (x, y) => view.ground.height(x, y)); cams.inside = walls(p); cams.mode = cam.el.querySelector<HTMLElement>('[aria-checked=true]')!.dataset.v as CamMode;
     credit.textContent = p.credit.join(' · '); history.replaceState(null, '', `#${la.toFixed(5)},${lo.toFixed(5)}${hint ? `,${Math.round(hint.from * 57.2958)},${Math.round(hint.to * 57.2958)}` : ''}`); build(); await begin(); canvas.focus();
-  } catch (e) { console.error(e); picker.open(); picker.say(/\.$/.test((e as Error).message) ? (e as Error).message : 'That bend could not be built. Try another one.', true); ride.hidden = true; place = null; } finally { busy = false; loading.hidden = true; }
+    recent.add(p, la, lo, hint);
+  } catch (e) { console.error(e); picker.open(); picker.say(told(e), true); ride.hidden = true; place = null; } finally { busy = false; loading.hidden = true; }
 }
 function toMap() { ride.hidden = true; playing = false; live = false; picker.open(place ? [place.frame.lat, place.frame.lon] : undefined); history.replaceState(null, '', '#'); }
 
@@ -178,6 +184,7 @@ function frame(now: number) {
   if (held) playing = was;
   coach.frame(T, dt, live, rate);
   show(dt); view.render();
+  recent.pass(canvas, rig.at);
   layout.update({ playing, live: live || waiting, t: T, sim });
   path.upTo(layout.shown);
   view.aside(...layout.middle(calm.matches));

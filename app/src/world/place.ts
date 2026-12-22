@@ -64,7 +64,7 @@ async function findTurn(f: Frame, hint: Hint | undefined, side: 'left' | 'right'
     const h = t ? { from: t.from, to: t.to } : hint, u = t ? pickTurn(o.ways, t.at[0], t.at[1], 30, { hint: h, side }) : pickTurn(o.ways, 0, 0, 130, { hint, side }), off = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
     if (u && (!t || (off(u.from, t.from) < 0.7 && off(u.to, t.to) < 0.7 && Math.hypot(u.at[0] - t.at[0], u.at[1] - t.at[1]) < 30))) return { turn: u, osm: o }; if (t) return { turn: t, osm: o };
   }
-  if (t && !(tiles instanceof Error)) return { turn: t, osm: tiles }; if (tiles instanceof Error) throw o instanceof Error ? o : tiles; throw new Error('There is no road here. Click on a road.');
+  if (t && !(tiles instanceof Error)) return { turn: t, osm: tiles }; if (tiles instanceof Error) throw o instanceof Error ? o : tiles; throw new Error('There is no road here. Pick a spot on a road.');
 }
 
 /** `hint` holds the headings of a turn picked on the map, to tell apart several turns at one junction. */
