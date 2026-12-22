@@ -19,6 +19,7 @@ describe('trees from the height survey', () => {
   it('plants nothing where the survey sees bare ground, however green the photo', () => expect(layPlants(site({ survey: survey([]), photo: () => [40, 60, 30] }))).toHaveLength(0));
   it('keeps the courtyard tree of a block', () => { const osm = { ...none, areas: [{ tags: { building: 'yes' }, outer: [box(0, 0, 25)], inner: [box(0, 0, 12)] }] }; expect(layPlants(site({ osm, survey: survey([[0, 0, 11, 4]]) }))).toHaveLength(1); });
   it('stands a trunk beside the road when the crown hangs over it', () => { const p = layPlants(site({ survey: survey([[1, 0, 12, 4]]), clear: (x) => Math.abs(x) - 3 })); expect(p).toHaveLength(1); expect(Math.abs(p[0].x)).toBeGreaterThanOrEqual(3.7); expect(Math.abs(p[0].x)).toBeLessThan(5.5); });
+  it('draws mapped scrub as bushes even where it grows tall', () => { const osm = { ...none, areas: [{ tags: { natural: 'scrub' }, outer: [box(0, 0, 50)], inner: [] }] }, p = layPlants(site({ osm, altitude: 1850, survey: survey([[-10, 0, 5, 2.5], [10, 0, 5, 2.5], [0, 20, 16, 3]]) })); expect(p).toHaveLength(3); expect(p.filter((q) => q.kind === 'bush')).toHaveLength(2); });
   it('drops a crown that has no place to stand', () => expect(layPlants(site({ survey: survey([[0, 0, 12, 3]]), clear: (x) => Math.abs(x) - 30 }))).toHaveLength(0));
 });
 describe('trees from the map', () => {
