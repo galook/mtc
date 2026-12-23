@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import type { Conditions } from '../physics/conditions';
 import { plate } from './finish';
-import { treeKit } from './plants';
+import { TREES } from './trees';
 import type { View } from './view';
 
 /** What the exporter needs from the running app. `at` shows the ride at a moment, `dt` seconds after the one before. */
@@ -22,7 +22,7 @@ export async function film(s: FilmSource, o: FilmOptions = {}): Promise<{ file: 
 
   // surroundings
   const still: any[] = []; for (const { mesh, kind } of s.view.pieces()) { const im = (mesh as any).isInstancedMesh ? (mesh as THREE.InstancedMesh) : null, map = (mesh.material as any).map?.image; still.push({ kind, ...shape(mesh.geometry), matrix: here(mesh.matrixWorld), many: im ? put((im.instanceMatrix.array as Float32Array).slice(0, im.count * 16)) : null, tint: im?.instanceColor ? put((im.instanceColor.array as Float32Array).slice(0, im.count * 3)) : null, mat: look(mesh.material), map: kind === 'prop' && map ? await picture(map, 'image/png') : null, repeat: (mesh.material as any).map?.repeat?.toArray() ?? [1, 1] }); }
-  const place = s.view.place!, photos = [await picture(place.near.canvas), await picture(place.mid.canvas), await picture(place.far.canvas)], kit = treeKit(), trees = kit ? Object.fromEntries(Object.entries(kit).map(([k, l]) => [k, l.map((t) => ({ leaves: shape(t.leaves), wood: shape(t.wood) }))])) : {}, P = s.view.plants, plants = new Float32Array(P.length * 6); P.forEach((p, i) => plants.set([p.x, p.y, s.view.ground.height(p.x, p.y) - 0.1, p.h, p.r, p.kind === 'conifer' ? 0 : p.kind === 'broadleaf' ? 1 : 2], i * 6));
+  const place = s.view.place!, photos = [await picture(place.near.canvas), await picture(place.mid.canvas), await picture(place.far.canvas)], { trees: kit, drawn } = s.view.grown!, trees = TREES.map((n) => ({ name: n, conifer: kit[n].conifer, leaves: shape(kit[n].leaves), wood: shape(kit[n].wood) })), plants = new Float32Array(drawn.length * 7); drawn.forEach((p, i) => plants.set([p.x, p.y, p.z, p.w, p.h, p.a, TREES.indexOf(p.name)], i * 7));
 
   // bike and rider: shapes once, then a matrix per part and bone for every frame
   const solid: THREE.Mesh[] = [], skinned: THREE.SkinnedMesh[] = []; s.rig.traverse((m: any) => { if (m.isSkinnedMesh) skinned.push(m); else if (m.isMesh) solid.push(m); });

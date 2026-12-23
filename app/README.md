@@ -28,7 +28,13 @@ Riding yourself: the ride waits until you press a riding key. Then a card says w
 - `src/render` the 3D picture. `src/app` map, settings, charts and the layout around the picture. The start screen is `cards.ts`, `recent.ts` and `building.ts` in there, its pictures are in `bends`.
 - `server` fetches and keeps map data for the page: `geo.ts` roads, terrain, photos and search, `canopy.ts` tree heights, worked out in a thread of their own so that the server keeps answering, `reach.ts` the list of hosts it may talk to. The rest of the folder is the server without Vite.
 - `src/net.ts` how the page fetches everything a ride needs: it tries again, past failures the browser has kept, and leaves a connection that went silent. Use it instead of `fetch` for anything new.
-- `public/scans` scanned surfaces and plants from polyhaven.com (CC0), packed by `tools/textures` from the originals and from `tools/blender/foliage.py`.
+- `public/scans` scanned surfaces and grass from polyhaven.com (CC0), packed by `tools/textures`, and the trees.
+- Trees are grown, not scanned: `tools/blender/grow.py` makes spruces, beeches and bushes out of numbers, `tools/blender/trees.py` takes their pictures and `tools/textures/foliage.py` packs them. `src/render/trees.ts` picks one for each plant. Close to the road a tree has every bough, further away it is a picture of the same tree. To make them again, about 20 minutes on eight cores:
+
+      python3 tools/blender/grow.py public/scans/trees.bin
+      for t in boughs spruceA spruceB spruceC beechA beechB beechC bushA bushB; do blender -b --python tools/blender/trees.py -- /tmp/trees $t; done
+      python3 tools/textures/foliage.py /tmp/trees public/scans boughs trees
+      python3 tools/textures/small.py public/scans
 - `tools/blender` builds the bike and rider models. `tools/roads.ts`, `tools/weather.ts`, `tools/keys.ts` and `tools/follow.ts` ride every built-in bend, the last one by doing only what the cues say. `tools/phone.ts` rides one on an emulated phone with real touch events. `tools/cost.ts` measures how long a picture takes to draw without the wait for the screen, so run it before and after changing the graphics: `bun tools/cost.ts --limit 12`. `tools/seen.ts` measures how much of each ride the cameras show. `tools/faults.ts` breaks one thing at a time (map tiles, terrain, the worker, the bike, the graphics card) and says how the built page copes; run it after changing how anything is loaded. `tools/sound.ts` writes the sound of typical rides as WAV files. `tools/turns.ts` clicks hundreds of random turns in 42 places around the world and rides them on level or sloping ground, `tools/clicks.ts` does it on the real terrain inside the page, `tools/turn1.ts` follows a single one, and `tools/turndata.ts` saves the roads for `tests/turns.test.ts`.
 
 Run `pnpm cards` again after changing the graphics or how turns are found, or the start screen shows something else than the ride. It needs Google Chrome and Bun and takes a few minutes. `pnpm cards furka` does one pass, `pnpm cards --shapes` leaves the pictures alone.
@@ -70,7 +76,7 @@ What it limits, in `server/limits.ts` unless noted:
 
 When a map service is in trouble (`server/geo.ts`): a tile, a search or a tile address is asked for up to three times. Only real map data and "there is nothing here" are kept, in the folder and in browsers, never an error. If the folder cannot be written, everything still works, only slower. The log names the service and the reason, at most once in five minutes for each.
 
-What it needs, measured on an M-series Mac: 475 MB of memory with two tree requests at work, so give it 1 GB. That was before Austria, the Netherlands and Spain were added. A first visit loads 28 MB of page, mostly surface photos, and 10 to 20 MB of map data for each bend. The server has no HTTPS of its own, and browsers only offer WebGPU and copying to the clipboard over HTTPS, so it needs a proxy in front that adds it.
+What it needs, measured on an M-series Mac: 475 MB of memory with two tree requests at work, so give it 1 GB. That was before Austria, the Netherlands and Spain were added. A first visit loads about 41 MB of page, a phone about 18 MB, mostly surface photos, and 10 to 20 MB of map data for each bend. The server has no HTTPS of its own, and browsers only offer WebGPU and copying to the clipboard over HTTPS, so it needs a proxy in front that adds it.
 
 ### mtc.aoo.cz
 

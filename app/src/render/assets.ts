@@ -1,8 +1,8 @@
 import * as THREE from 'three/webgpu';
-import plants from './foliage.json';
 import { ask } from '../net';
 import { detail } from '../quality';
 import info from './scans.json';
+import { readTrees, type Trees } from './trees';
 
 /** Surface scans from polyhaven.com (CC0), packed by tools/textures/pack.py. */
 export type ScanName = keyof typeof info;
@@ -30,9 +30,9 @@ export async function stack(names: ScanName[], n = 1024 * detail.scale): Promise
 }
 
 export interface Pair { color: THREE.Texture; normal: THREE.Texture }
-/** Scanned plants baked by tools/blender/foliage.py and packed by tools/textures/foliage.py. */
-export interface Foliage { bough: Pair; leaves: Pair; tufts: THREE.Texture; bark: Scan; fir: Pair; crown: Pair; tall: { aspect: number; pad: number }; young: { aspect: number; pad: number }; broad: { aspect: number; pad: number } }
+/** Grass scanned (tools/textures/foliage.py) and trees grown (tools/blender/grow.py and trees.py): two sheets of pictures of boughs, two of whole trees, and the shapes of the trees. */
+export interface Foliage { bough: Pair; leaves: Pair; tufts: THREE.Texture; bark: Scan; tall: Pair; broad: Pair; trees: Trees }
 export async function foliage(): Promise<Foliage> {
-  const one = async (f: string, srgb: boolean) => { const t = new THREE.Texture((await picture(f)) as any); t.flipY = false; dress(t, srgb); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = 4; return t; }, [bc, bn, lc, ln, tufts, bark, fc, fn, cc, cn] = await Promise.all([one('bough.webp', true), one('bough_n.jpg', false), one('leaves.webp', true), one('leaves_n.jpg', false), one('tufts.webp', true), scan('bark'), one('fir.webp', true), one('fir_n.jpg', false), one('crown.webp', true), one('crown_n.jpg', false)]);
-  return { bough: { color: bc, normal: bn }, leaves: { color: lc, normal: ln }, tufts, bark, fir: { color: fc, normal: fn }, crown: { color: cc, normal: cn }, ...plants };
+  const one = async (f: string, srgb: boolean) => { const t = new THREE.Texture((await picture(f)) as any); t.flipY = false; dress(t, srgb); t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = 4; return t; }, [bc, bn, lc, ln, tufts, bark, fc, fn, cc, cn, trees] = await Promise.all([one('bough.webp', true), one('bough_n.jpg', false), one('leaves.webp', true), one('leaves_n.jpg', false), one('tufts.webp', true), scan('bark'), one('tall.webp', true), one('tall_n.jpg', false), one('broad.webp', true), one('broad_n.jpg', false), part(`${import.meta.env.BASE_URL}scans/trees.bin`, async (b) => readTrees(await b.arrayBuffer()))]);
+  return { bough: { color: bc, normal: bn }, leaves: { color: lc, normal: ln }, tufts, bark, tall: { color: fc, normal: fn }, broad: { color: cc, normal: cn }, trees };
 }

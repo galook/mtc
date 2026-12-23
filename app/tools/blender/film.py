@@ -98,7 +98,7 @@ def leaf(name, picture, gain, through):
     m = Mat(name); t = m.pic(image(SCANS + picture)); info = m.node('ObjectInfo').outputs['Random']; c = m.times(m.times(t.outputs[0], gain), m('ADD', 0.8, m('MULTIPLY', info, 0.4))); cut = m('GREATER_THAN', t.outputs[1], 0.35); m.set(Base_Color=c, Roughness=0.6, Specular_IOR_Level=0.3, Alpha=cut); m.m.use_backface_culling = False
     # leaves let part of the light through
     tl, tr, a, b = m.node('BsdfTranslucent'), m.node('BsdfTransparent'), m.node('MixShader'), m.node('MixShader'); m.into(tl.inputs[0], c); m.b.inputs['Alpha'].default_value = 1; [m.t.links.remove(l) for l in list(m.b.inputs['Alpha'].links)]; a.inputs[0].default_value = through; m.t.links.new(m.b.outputs[0], a.inputs[1]); m.t.links.new(tl.outputs[0], a.inputs[2]); m.into(b.inputs[0], cut); m.t.links.new(tr.outputs[0], b.inputs[1]); m.t.links.new(a.outputs[0], b.inputs[2]); m.t.links.new(b.outputs[0], m.out.inputs[0]); return m.m
-def bark(): m = Mat('bark'); uv = m.node('UVMap').outputs[0]; t = m.pic(image(SCANS + 'bark_c.jpg'), uv).outputs[0]; return m.set(Base_Color=m.times(t, 0.75), Roughness=0.95, Normal=m.bump(m.lum(t), 0.02))
+def bark(grey=False): m = Mat('bark'); uv = m.node('UVMap').outputs[0]; t = m.pic(image(SCANS + 'bark_c.jpg'), uv).outputs[0]; return m.set(Base_Color=m.times(m.lum(t), [0.75, 0.72, 0.62]) if grey else m.times(t, 0.75), Roughness=0.95, Normal=m.bump(m.lum(t), 0.006 if grey else 0.02))
 def grass():
     m = Mat('grass'); t = m.pic(image(SCANS + 'tufts.webp'), None, 'EXTEND'); c = m.times(m.mix(m.lum(t.outputs[0]), t.outputs[0], 0.4), 1 / 0.13); c = m.times(c, m.attr('tint', 'INSTANCER').outputs['Vector']); m.set(Base_Color=c, Roughness=0.7, Specular_IOR_Level=0.2); tr, b = m.node('BsdfTransparent'), m.node('MixShader'); m.into(b.inputs[0], m('GREATER_THAN', t.outputs[1], 0.4)); m.t.links.new(tr.outputs[0], b.inputs[1]); m.t.links.new(m.b.outputs[0], b.inputs[2]); m.t.links.new(b.outputs[0], m.out.inputs[0]); return m.m
 LOOKS = {}
@@ -140,17 +140,10 @@ for i, d in enumerate(H['still']):
         arr = lambda r, t=np.float32, k=1, old=old, table=table: table[r].reshape((-1, k) if k > 1 else -1) if isinstance(r, str) else old(r, t, k); thing(f'{k}{i}', shape(f'{k}{i}', {'pos': 'P', 'index': 'I', 'uv': 'U' if uv is not None else None}, [m]), M4(d['matrix'])); arr = old
 if blades[0]:
     at, turn, size, tint = [np.concatenate(b) for b in blades]; w = rng.integers(0, 8, len(at)); [scatter(f'grass{k}', tuft[k], at[w == k], turn[w == k], size[w == k], tint[w == k]) for k in range(8)]
-wood = bark(); L = {'firs': leaf('needles', 'bough.webp', [2.0, 2.1, 1.85], 0.3), 'oaks': leaf('leaves', 'leaves.webp', [2.1, 2.1, 1.95], 0.42), 'scrubs': leaf('scrub', 'leaves.webp', [2.1, 2.1, 1.95], 0.42)}; kit = {}
-for k, l in H['trees'].items():
-    kit[k] = []
-    for j, t in enumerate(l): a, b = shape(f'{k}{j}', t['leaves'], [L[k]]), shape(f'{k}{j}w', t['wood'], [wood]); o, q = thing(f'{k}{j}', a), thing(f'{k}{j}w', b); bpy.context.view_layer.objects.active = o; o.select_set(True); q.select_set(True); bpy.ops.object.join(); o.select_set(False); o.hide_render = o.hide_viewport = True; kit[k].append(o)
-P = arr(H['plants'], k=6)
-if len(P) and kit:
-    r, turn, pick = rng.random(len(P)), rng.random(len(P)) * 6.2832, rng.integers(0, 60, len(P)); h, kind = P[:, 3], P[:, 5]; small = h < 11
-    slim = np.clip(P[:, 4] / np.where(h < 4, 0.45 + h * 0.3, 1.3 + h * 0.13), 0.6, 1) # like slim() in src/world/crowns.ts
-    for name, which, wide, tall in (('firs', (kind == 0) & small, h * 1.15 * (0.9 + r * 0.25) * slim, h), ('firs', (kind == 0) & ~small, h * 0.95 * (0.9 + r * 0.25) * slim, h), ('oaks', kind == 1, P[:, 4] * 3, h), ('scrubs', kind == 2, P[:, 4] * 2.3, h * 1.12)):
-        use = kit[name] if name != 'firs' else [kit[name][q] for q in ((0, 3) if which is not None and small[which].all() and which.any() else (1, 2, 4))]
-        for j, o in enumerate(use): q = which & (pick % len(use) == j); scatter(f'{name}-{j}-{int(small[q].any()) if q.any() else 0}', o, P[q][:, :3], turn[q], np.stack([wide, wide, tall], 1)[q])
+L = {True: (leaf('needles', 'bough.webp', [3.0, 2.7, 2.4], 0.3), bark()), False: (leaf('leaves', 'leaves.webp', [2.7, 2.4, 2.1], 0.42), bark(True))}; P = arr(H['plants'], k=7)
+for k, t in enumerate(H['trees']):
+    q = P[P[:, 6] == k] if len(P) else P
+    if len(q): n = t['name']; a, b = thing(n, shape(n, t['leaves'], [L[t['conifer']][0]])), thing(f'{n}w', shape(f'{n}w', t['wood'], [L[t['conifer']][1]])); bpy.context.view_layer.objects.active = a; a.select_set(True); b.select_set(True); bpy.ops.object.join(); a.select_set(False); a.hide_render = a.hide_viewport = True; scatter(n, a, q[:, :3], q[:, 5], q[:, [3, 3, 4]])
 
 # ---- the ride
 move = arr(H['move']).reshape(F, H['stride']); bpy.context.preferences.edit.keyframe_new_interpolation_type = 'LINEAR'; S.frame_start, S.frame_end = 1, F; S.render.fps = H['fps']
