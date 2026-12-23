@@ -72,21 +72,21 @@ export class Scene {
       if (r.k === RUB.tyre || r.k === RUB.tyre + 1) continue; const v = Math.hypot(r.vx, r.vy); if (v < 0.4) continue;
       const wall = r.k >= RUB.wall && r.k < RUB.tyre, k = r.k >= RUB.piece ? 3 : r.k >= RUB.rider ? RIDER : wall ? (r.metal ? RAIL : EARTH) : r.soft ? EARTH : PART[r.k] ?? 3, j = P.drag + k * 2, e = (r.force / 1500) * Math.min(1.6, v / 11) * (r.soft && !wall ? 0.6 : 1) * w; o[j] += e; o[j + 1] = Math.max(o[j + 1], v);
     }
-    for (let k = 0; k < n; k++) { const j = P.drag + k * 2; o[j] = Math.min(1.5, Math.sqrt(o[j])) * [0.4, 0.5, 0.34, 0.3, 0.5, 0.22, 0.5][k]; } // loudness grows with the power rubbed away, so its square root is the amplitude
+    for (let k = 0; k < n; k++) { const j = P.drag + k * 2; o[j] = Math.min(1.5, Math.sqrt(o[j])) * [0.36, 0.4, 0.34, 0.3, 0.42, 0.22, 0.2][k]; } // loudness grows with the power rubbed away, so its square root is the amplitude
   }
 
   /** Distance, direction, slow motion, and the air itself. */
   private place(c: Conditions, a: Sample, b: Sample, d: number, dx: number, dy: number, dz: number, ear: Ear) {
     const o = this.out, near = 1 - ramp(d, 1.5, 2.6), slow = Math.sqrt(this.rate), shift = SOUND / (SOUND + this.vr); // half the slowing goes into the pitch, or a small speaker could not carry the engine at quarter speed
     o[P.pitch] = slow * shift; o[P.airPitch] = slow; o[P.pace] = this.rate * shift;
-    const level = near * 1.05 + (1 - near) * Math.min(1.15, Math.pow(5.2 / d, 0.85)), side = clamp((dx * ear[0] + dy * ear[1] + dz * ear[2]) / Math.max(0.5, d), -1, 1) * (1 - near) * ramp(d, 0.5, 5) * 0.8, turn = ((side + 1) * Math.PI) / 4; o[P.left] = level * Math.cos(turn) * Math.SQRT2; o[P.right] = level * Math.sin(turn) * Math.SQRT2;
-    o[P.bright] = near * 5200 + (1 - near) * (17000 / (1 + d / 38)); o[P.bounce] = near > 0.5 ? 0 : clamp((2 * 0.45 * 1.5) / Math.max(2, d) / 0.343, 0.05, 2.5); o[P.echo] = (1 - near) * 0.16 * clamp(1.4 - level, 0.25, 1.2);
+    const level = near * 1.2 + (1 - near) * Math.min(1.15, 5.2 / d), side = clamp((dx * ear[0] + dy * ear[1] + dz * ear[2]) / Math.max(0.5, d), -1, 1) * (1 - near) * ramp(d, 0.5, 5) * 0.8, turn = ((side + 1) * Math.PI) / 4; o[P.left] = level * Math.cos(turn) * Math.SQRT2; o[P.right] = level * Math.sin(turn) * Math.SQRT2;
+    o[P.bright] = near * 1000 + (1 - near) * (17000 / (1 + d / 38)); o[P.bounce] = near > 0.5 ? 0 : clamp((2 * 0.45 * 1.5) / Math.max(2, d) / 0.343, 0.05, 2.5); o[P.echo] = (1 - near) * 0.06 * Math.sqrt(Math.min(1, level)); // the surroundings answer more softly from far away too, but not as much more softly as the bike itself
     // from behind you hear the silencer, from ahead the intake and the valves
     const vx = b.pose[0] - a.pose[0], vy = b.pose[1] - a.pose[1], l = Math.hypot(vx, vy), back = l > 1e-3 ? clamp((dx * vx - dz * vy) / l / Math.max(1, d), -1, 1) * 0.5 + 0.5 : 0.5; o[P.exhaust] = near * 0.62 + (1 - near) * (0.62 + 0.46 * back); o[P.intake] = near * 1 + (1 - near) * (0.85 - 0.5 * back); o[P.mech] = near * 0.8 + (1 - near) * (1.1 - 0.45 * back);
     // wind at the ear: measured under helmets as about 47 dB for ten times the speed
     const wa = (c.windFrom * Math.PI) / 180, gust = 1 + c.gust * (0.6 * Math.sin(a.t * 1.7) + 0.5 * Math.sin(a.t * 4.3 + 1)), ws = (c.windSpeed / 3.6) * gust, h = 1 / Math.max(1e-6, (b.t - a.t) || 1), air = Math.hypot(vx * h * this.ride(near) + Math.sin(wa) * ws, vy * h * this.ride(near) + Math.cos(wa) * ws);
     o[P.wind] = Math.min(1.1, 0.65 * Math.pow(air / 25, 2.35)) * (near + (1 - near) * 0.2 * this.along); o[P.air] = air; o[P.trees] = (1 - 0.75 * near) * (0.012 + 0.0075 * ws);
-    const rain = clamp((c.water - 0.25) / 1.2, 0, 1), wet = rain > 0 ? 0.25 + 0.75 * rain : 0; o[P.rain] = 0.085 * wet * (1 - 0.45 * near); o[P.taps] = wet * (near * (26 + air * 2.4) + (1 - near) * 9);
+    const rain = clamp((c.water - 0.25) / 1.2, 0, 1), wet = rain > 0 ? 0.25 + 0.75 * rain : 0; o[P.rain] = 0.085 * wet * (1 + 0.35 * near); o[P.taps] = wet * (near * (26 + air * 2.4) + (1 - near) * 9);
   }
   private ride(near: number) { return near + (1 - near) * this.along; }
 

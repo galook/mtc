@@ -1,12 +1,16 @@
+import { readFileSync } from 'node:fs';
 import type { Conditions } from '../src/physics/conditions';
 import { DRAGS } from '../src/audio/contact';
 import { Scene, find, type Ear, type Take } from '../src/audio/scene';
+import { unpack } from '../src/audio/real';
 import { HEAD, P, Synth } from '../src/audio/synth';
 import { Simulation } from '../src/sim';
 import { sim as real } from './roads';
 import { WEATHER } from './weather';
 
 export const SR = 48000, FPS = 60;
+/** The recordings, as the page loads them. */
+export const REAL = unpack(new Uint8Array(readFileSync(new URL('../src/audio/real.bin', import.meta.url))).buffer);
 /** The same bend, not ridden yet. */
 export const unridden = (i: number, o: Partial<Conditions> = {}) => real(i, false, o);
 /** Ride to the end the way the app does. */
@@ -22,6 +26,22 @@ export function pass(v: number, rpm: number, seconds: number, thr = 0.5): Take {
 }
 /** A camera that does not move or turn, at `x, y` beside that road, looking north. */
 export const post = (x: number, y: number): ((t: number) => Ear) => { const e = new Float32Array(16); e.set([1, 0, 0]); e.set([x, 1.5, -y], 12); return () => e; };
+
+/** A ride along a straight road made up by hand, for moments the bends do not have: standing still, pulling away, wide open through the gears. `plan` gives speed in m/s, revs, throttle and gear at a time. */
+export function drive(seconds: number, plan: (t: number) => { v: number; rpm: number; thr: number; gear: number }): Take {
+  let x = 0; const samples = Array.from({ length: Math.round(seconds * 60) + 1 }, (_, i) => { const t = i / 60, q = plan(t), pose = new Float32Array(16); if (i) x += q.v / 60; pose.set([x, 0, 0.65, 1]); return { t, s: x, d: 0, v: q.v, lean: 0, tq: 0, steer: 0, useF: 0.1, useR: 0.2, fzF: 1300, fzR: 1700, ax: 0, ay: 0, peak: 1.2, thr: q.thr, brk: 0, scr: 0, gear: q.gear, rpm: q.rpm, pose, body: null, bits: null, rubs: [] }; });
+  return { samples, crashAt: -1, c: real(0, false).c, wreck: null, surface: { materialAt: () => 'sma' } };
+}
+/** Engine speed for each m/s in the six gears of the R 1200 GS. */ const REVS = [2.438, 1.714, 1.296, 1.059, 0.943, 0.848].map((g) => (g * 1.65 * 2.91 * 60) / (2 * Math.PI * 0.312));
+/** Off a standstill with a slipping clutch, then wide open, changing up at `up` revs. Force from the published torque, 125 Nm at most. */
+export function pull(thr: number, up: number, seconds: number, wait = 1): Take {
+  let v = 0, gear = 1, cut = 0, revs = 1150; const at: ReturnType<Parameters<typeof drive>[1]>[] = []; for (let i = 0; i <= seconds * 60; i++) {
+    const t = i / 60, on = t < wait ? 0 : Math.min(1, (t - wait) / 0.9); if (gear < 6 && REVS[gear - 1] * v > up) { gear++; cut = 0.1; } cut -= 1 / 60; const road = REVS[gear - 1] * v, clutch = 1150 + 1500 * on * (0.4 + 0.6 * thr); revs += (Math.max(road, clutch) - revs) * 0.2; const gas = cut > 0 ? 0 : thr * on, rpm = gear === 1 && road < clutch ? revs : road;
+    v = Math.max(0, v + ((gas * Math.min(118, 80 + rpm / 100) * 0.92 * REVS[gear - 1] * 2 * Math.PI) / 60 - 0.35 * v * v - 60 * on) / 330 / 60); at.push({ v, rpm, thr: cut > 0 ? 0 : gas, gear }); }
+  return drive(seconds, (t) => at[Math.round(t * 60)]);
+}
+/** Behind or on a bike that runs along that straight road. */
+export const follow = (take: Take, view: 'chase' | 'rider'): ((t: number) => Ear) => (t) => { const i = find(take.samples, t), a = take.samples[i], b = take.samples[Math.min(i + 1, take.samples.length - 1)], x = a.pose[0] + (b.pose[0] - a.pose[0]) * Math.max(0, Math.min(1, (t - a.t) / (b.t - a.t || 1))), e = new Float32Array(16); e.set([0, 0, 1]); e.set([x - (view === 'chase' ? 4.3 + a.v * 0.035 : 0.05), view === 'chase' ? 1.25 : 1.55, 0], 12); return e; };
 
 export type View = 'chase' | 'rider' | 'roadside';
 /** A camera like the app's, as a three.js matrix. */
@@ -46,8 +66,9 @@ export function script(take: Take, ear: (t: number) => Ear, length: number, acts
   }
   return { told: out, heads };
 }
-export function render(told: Told[], length: number, sr = SR) {
-  const s = new Synth(sr), n = Math.round((length * sr) / 128) * 128, L = new Float32Array(n), R = new Float32Array(n); let k = 0;
+/** `real` null is a page whose recordings did not arrive. */
+export function render(told: Told[], length: number, sr = SR, real: typeof REAL | null = REAL) {
+  const s = new Synth(sr); if (real) s.learn(real); const n = Math.round((length * sr) / 128) * 128, L = new Float32Array(n), R = new Float32Array(n); let k = 0;
   for (let i = 0; i < n; i += 128) { while (k < told.length && told[k].at <= i / sr + 1e-9) s.control(told[k++].say); s.render(L.subarray(i, i + 128), R.subarray(i, i + 128)); }
   return { L, R, synth: s };
 }

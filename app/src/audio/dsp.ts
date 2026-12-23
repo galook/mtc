@@ -45,3 +45,13 @@ export class Smear {
   private d: Line; constructor(private n: number, private g: number) { this.d = new Line(n + 2); }
   run(x: number) { const o = this.d.read(this.n - 1), v = x - this.g * o; this.d.write(v); return o + this.g * v; }
 }
+
+/** What comes back from slopes, woods and houses around: no single echo, but a short wash that gets duller as it dies away. Stereo. */
+export class Around {
+  left = 0; right = 0; private lines: Line[]; private go: number[]; private dull = [0, 1, 2, 3].map(() => new Low()); private mix: Smear[];
+  constructor(sr: number) { this.go = [0.041, 0.059, 0.083, 0.107].map((t) => t * sr); this.lines = this.go.map((n) => new Line(n + 4)); this.dull.forEach((d) => d.set(1700, sr)); this.mix = [0.0113, 0.0171].map((t) => new Smear(t * sr, 0.6)); }
+  run(x: number) {
+    for (const m of this.mix) x = m.run(x); const { lines, go, dull } = this, a = dull[0].run(lines[0].read(go[0])), b = dull[1].run(lines[1].read(go[1])), c = dull[2].run(lines[2].read(go[2])), d = dull[3].run(lines[3].read(go[3])), s = (a + b + c + d) / 2;
+    lines[0].write(x + 0.6 * (a - s)); lines[1].write(x + 0.6 * (b - s)); lines[2].write(x + 0.6 * (c - s)); lines[3].write(x + 0.6 * (d - s)); this.left = a + 0.7 * c; this.right = b + 0.7 * d;
+  }
+}
