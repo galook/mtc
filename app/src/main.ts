@@ -2,6 +2,7 @@ import '@fontsource/barlow/latin-400.css'; import '@fontsource/barlow/latin-ext-
 import * as THREE from 'three/webgpu';
 import { h, icon, segmented } from './app/dom';
 import { Coach } from './app/coach';
+import { digit, Keys } from './app/keys';
 import { menu, RideScreen } from './app/layout';
 import { Panel, type Change } from './app/panel';
 import { Building } from './app/building';
@@ -30,7 +31,7 @@ import { toWorld, View } from './render/view';
 import { PIECES, PN, shakeAt } from './ride/wreck';
 import type { Hint } from './world/turns';
 import { walls } from './world/walls';
-import { applyConditions, keyPush, Simulation, type Mode, type Sample } from './sim';
+import { applyConditions, Simulation, type Mode, type Sample } from './sim';
 import { rideThrough } from './ride/ride';
 import { Rides } from './ride/rides';
 import type { Extent } from './sim';
@@ -127,7 +128,7 @@ function changed(w: Change) { if (!place || busy) return; if (w === 'look' || w 
 async function begin(keep = false) {
   const S = sim; if (!S) return;
   S.c = { ...c, patches: patches(false) }; S.surface.c = S.c; S.extent = extent; rides.on(S, view.ground); waiting = false;
-  if (mode !== 'auto') { rides.drop('ride'); have = ''; live = true; S.mode = mode; S.reset(); path.clear(); start(0, keep); return; }
+  if (mode !== 'auto') { rides.drop('ride'); have = ''; live = true; keys.rest(); S.mode = mode; S.reset(); path.clear(); start(0, keep); return; }
   if (live) { live = playing = false; have = ''; }
   const key = JSON.stringify([S.c, extent]); if (key !== have || !S.samples.length) {
     waiting = true; const ask = { c: S.c, extent }, r = await rides.ride('ride', ask).catch((e) => { console.error(e); return rideThrough(S, ask); });
@@ -140,7 +141,7 @@ async function begin(keep = false) {
 const rides = new Rides(); let extent: Extent = 'road', have = '', waiting = false;
 function start(at: number, keep: boolean) {
   if (before) setCam(before);
-  rig.setup(applyConditions(c)); T = at; fx.clear(); lastFx = null; playing = true; hint.hidden = !live; hint.textContent = mode === 'assist' ? 'The rider balances. You set the speed and the line: W throttle, S brake, A and D move across the lane.' : 'A and D push the bars: press right to turn right. W throttle, S brake, Space rear brake, Q and E hang off.'; time.max = String(end()); icons(); report(); if (!keep) cams?.cut();
+  rig.setup(applyConditions(c)); T = at; fx.clear(); lastFx = null; playing = true; hint.hidden = !live; hint.textContent = mode === 'assist' ? 'The rider balances and follows the road. W throttle, S brake, A and D move across the lane.' : 'Hold A or D to lean into a bend, let go to come upright. Nobody follows the road for you. W throttle, S brake, Space rear brake, Q and E hang off.'; time.max = String(end()); icons(); report(); if (!keep) cams?.cut();
   coach.begin(sim!, mode, place!, flip);
   if (live) hint.hidden = true; // the card before the ride shows the keys
   touch.begin(sim!.input, mode); // after the coach: by touch the hint says how to set off
@@ -156,11 +157,14 @@ function seek(t: number) { T = Math.max(0, Math.min(end(), t)); fx.clear(); last
 function toggle() { if (live) return; if (!playing && T >= end() - 0.02) seek(0); playing = !playing; icons(); }
 
 // ---- input
-const keys = new Set<string>(); let steer = 0; const typing = (e: Event) => /INPUT|SELECT|TEXTAREA/.test((e.target as HTMLElement).tagName) && (e.target as HTMLInputElement).type !== 'range' && (e.target as HTMLInputElement).type !== 'checkbox';
-addEventListener('keydown', (e) => { if (ride.hidden || typing(e) || e.metaKey || e.ctrlKey) return; const k = e.key.toLowerCase(); if (k === 'r') begin(); else if (k === 'h') panels(); else if (/^[1-5]$/.test(k)) setCam((['chase', 'rider', 'roadside', 'drone', 'orbit'] as CamMode[])[Number(k) - 1]); else if (k === ' ' && !live && (e.target as HTMLElement).tagName !== 'BUTTON') toggle(); else if (!live) return; if (live) { keys.add(k); if ((e.target as HTMLElement) !== canvas) canvas.focus(); } if (k === ' ' || k.startsWith('arrow')) e.preventDefault(); });
-addEventListener('keydown', (e) => { if (e.key === '6' && !ride.hidden && !typing(e) && !e.metaKey && !e.ctrlKey) setCam('replay'); });
-addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase())); addEventListener('blur', () => keys.clear());
-function read(dt: number) { const I = sim!.input, on = (...k: string[]) => k.some((x) => keys.has(x)), want = (on('d', 'arrowright') ? 1 : 0) - (on('a', 'arrowleft') ? 1 : 0); steer = keyPush(steer, want, dt); I.steer = steer; I.throttle = on('w', 'arrowup') ? 0.75 : sim!.time < 1 ? 0.12 : 0; I.brake = on('s', 'arrowdown') ? 0.55 : 0; I.rear = on(' ') ? 0.6 : 0; I.hang = (on('e') ? 1 : 0) - (on('q') ? 1 : 0); const g = navigator.getGamepads?.().find((x) => x && x.connected); if (g) { const x = g.axes[0] ?? 0, dz = Math.abs(x) < 0.08 ? 0 : (x - Math.sign(x) * 0.08) / 0.92; if (dz || Math.abs(g.axes[0]) > 0.08) I.steer = dz * (0.4 + 0.6 * Math.abs(dz)); I.throttle = Math.max(I.throttle, g.buttons[7]?.value ?? 0); I.brake = Math.max(I.brake, g.buttons[6]?.value ?? 0); I.rear = Math.max(I.rear, g.buttons[0]?.value ?? 0); } }
+const keys = new Keys(), typing = (e: Event) => /INPUT|SELECT|TEXTAREA/.test((e.target as HTMLElement).tagName) && (e.target as HTMLInputElement).type !== 'range' && (e.target as HTMLInputElement).type !== 'checkbox';
+addEventListener('keydown', (e) => {
+  if (ride.hidden || typing(e) || e.metaKey || e.ctrlKey) return; const k = e.key.toLowerCase(), v = (['chase', 'rider', 'roadside', 'drone', 'orbit', 'replay'] as CamMode[])[digit(e) - 1];
+  if (v) setCam(v); else if (k === 'r') begin(); else if (k === 'h') panels(); else if (k === ' ' && !live && (e.target as HTMLElement).tagName !== 'BUTTON') toggle(); else if (!live) return;
+  if (live) { keys.down(e); if ((e.target as HTMLElement) !== canvas) canvas.focus(); } if (k === ' ' || k.startsWith('arrow')) e.preventDefault(); // or the page scrolls
+});
+addEventListener('keyup', (e) => keys.up(e)); addEventListener('blur', () => keys.clear()); document.addEventListener('visibilitychange', () => { if (document.hidden) keys.clear(); });
+function read(dt: number) { keys.read(dt, sim!); const I = sim!.input, g = navigator.getGamepads?.().find((x) => x && x.connected); if (g) { const x = g.axes[0] ?? 0, dz = Math.abs(x) < 0.08 ? 0 : (x - Math.sign(x) * 0.08) / 0.92; if (dz || Math.abs(g.axes[0]) > 0.08) I.steer = dz * (0.4 + 0.6 * Math.abs(dz)); I.throttle = Math.max(I.throttle, g.buttons[7]?.value ?? 0); I.brake = Math.max(I.brake, g.buttons[6]?.value ?? 0); I.rear = Math.max(I.rear, g.buttons[0]?.value ?? 0); } }
 let drag: [number, number] | null = null; canvas.addEventListener('pointerdown', (e) => { drag = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); }); canvas.addEventListener('pointerup', () => (drag = null)); canvas.addEventListener('pointermove', (e) => { if (!drag || !cams) return; const dx = e.clientX - drag[0], dy = e.clientY - drag[1]; drag = [e.clientX, e.clientY]; if (cams.mode === 'orbit') { cams.orbit.a -= dx * 0.006; cams.orbit.e = Math.max(-0.05, Math.min(1.4, cams.orbit.e + dy * 0.005)); } else if (cams.mode === 'chase') cams.yaw -= dx * 0.006; });
 canvas.addEventListener('wheel', (e) => { if (cams?.mode === 'orbit') { cams.orbit.d = Math.max(2.4, Math.min(40, cams.orbit.d * Math.exp(e.deltaY * 0.001))); e.preventDefault(); } }, { passive: false }); canvas.addEventListener('dblclick', () => { if (cams) { cams.yaw = 0; cams.orbit = { a: 2.4, e: 0.22, d: 5.2 }; } });
 

@@ -7,15 +7,16 @@ import { applyConditions, type Mode, type Simulation } from '../sim';
 import type { Place } from '../world/place';
 import { advise, Best, Cues, firmly, ownPlan, rideKey, SAY, timeAt, type Asked, type Cue } from './cues';
 import { h, segmented } from './dom';
+import { isRiding } from './keys';
 
 type Who = 'computer' | 'best' | 'off';
 interface Wants { cues: boolean; line: boolean; ghost: Who }
 const FIRST: Record<'assist' | 'raw', Wants> = { assist: { cues: true, line: true, ghost: 'computer' }, raw: { cues: false, line: false, ghost: 'off' } };
 const KEYS: Record<'assist' | 'raw', [string[], string][]> = {
   assist: [[['W'], 'throttle'], [['S'], 'brake'], [['A', 'D'], 'move across the lane'], [['R'], 'start again']],
-  raw: [[['W'], 'throttle'], [['S'], 'front brake'], [['Space'], 'rear brake'], [['A', 'D'], 'push the bars'], [['Q', 'E'], 'hang off'], [['R'], 'start again']],
+  raw: [[['W'], 'throttle'], [['S'], 'front brake'], [['Space'], 'rear brake'], [['A', 'D'], 'lean, let go to come upright'], [['Q', 'E'], 'hang off'], [['R'], 'start again']],
 };
-const GO = new Set(['w', 'a', 's', 'd', 'q', 'e', ' ', 'enter', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright']), PREFS = 'turn-sim.coach';
+const PREFS = 'turn-sim.coach';
 const store = (() => { try { return localStorage; } catch { return null; } })(), sec = (t: number) => `${t.toFixed(1)} s`;
 const put = (e: HTMLElement, t: string) => { if (e.textContent !== t) e.textContent = t; };
 
@@ -34,7 +35,7 @@ export class Coach {
     const pop = h('div', { class: 'choices', hidden: true }, cl, ll, h('div', { class: 'who' }, h('span', {}, 'Ride against'), this.pick.el)), open = (on: boolean) => { pop.hidden = !on; b.setAttribute('aria-expanded', String(on)); }, b = h('button', { type: 'button', 'aria-expanded': 'false', onclick: () => open(!!pop.hidden) }, 'Guides');
     this.switches = h('div', { class: 'guides', hidden: true }, b, pop); addEventListener('pointerdown', (e) => { if (!this.switches.contains(e.target as Node)) open(false); }, true); this.switches.addEventListener('keydown', (e) => { if (e.key === 'Escape') { open(false); b.focus(); e.stopPropagation(); } });
     view.root.add(this.ghost.group, this.marks.group);
-    addEventListener('keydown', (e) => { if (this.phase !== 'card' || e.metaKey || e.ctrlKey || e.altKey || !this.card.offsetParent || /INPUT|SELECT|TEXTAREA|BUTTON/.test((e.target as HTMLElement).tagName ?? '')) return; if (GO.has(e.key.toLowerCase())) { e.preventDefault(); this.go(); } });
+    addEventListener('keydown', (e) => { if (this.phase !== 'card' || e.metaKey || e.ctrlKey || e.altKey || !this.card.offsetParent || /INPUT|SELECT|TEXTAREA|BUTTON/.test((e.target as HTMLElement).tagName ?? '')) return; if (isRiding(e) || e.key === 'Enter') { e.preventDefault(); this.go(); } });
   }
   private get w(): Wants { return this.wants[this.mode === 'raw' ? 'raw' : 'assist']; }
   /** Puts everything where the ride screen has room for it. */
