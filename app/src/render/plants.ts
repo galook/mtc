@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { atan, attribute, cameraPosition, cos, dFdx, dFdy, float, Fn, fract, frameId, floor, hash, instanceIndex, log2, max, mix, normalLocal, normalMap, normalWorld, positionGeometry, positionLocal, positionPrevious, positionView, positionWorld, screenCoordinate, sin, smoothstep, texture, time, transformNormalToView, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl';
+import { atan, attribute, cameraPosition, cos, deltaTime, dFdx, dFdy, float, Fn, fract, frameId, floor, hash, instanceIndex, log2, max, mix, normalLocal, normalMap, normalWorld, positionGeometry, positionLocal, positionPrevious, positionView, positionWorld, screenCoordinate, sin, smoothstep, texture, time, transformNormalToView, uniform, uv, varying, vec2, vec3, vec4 } from 'three/tsl';
 import { BUILT, GREEN, LOOSE, OPEN, PAVED, RAIL, ROAD, WATER, type Cover as Kinds } from '../world/cover';
 import type { Ground } from '../world/ground';
 import type { Place } from '../world/place';
@@ -17,7 +17,14 @@ interface Parts { p: number[]; n: number[]; uv: number[]; i: number[]; /** Openn
 const parts = (): Parts => ({ p: [], n: [], uv: [], i: [], o: [] });
 function toGeo(a: Parts) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(a.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(a.n, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(a.uv, 2)); if (a.o.length) g.setAttribute('open', new THREE.Float32BufferAttribute(a.o, 1)); g.setIndex(a.i); return g; }
 /** Bends a unit-height plant in the wind. `positionLocal` already holds the placed instance here, so the height along the plant has to come from the geometry; `tall` is a typical height in metres. */
-function swayed(amount: number, tall: number, power = 2) { return Fn(() => { const p = positionLocal.toVar(), k = positionGeometry.z.max(0).pow(power).mul(amount * tall), ph = hash(instanceIndex).mul(6.28), g = sin(time.mul(1.3).add(ph)).mul(0.55).add(sin(time.mul(3.7).add(ph.mul(2.3))).mul(0.3)).add(0.7); return vec3(p.x.add(U.wind.x.mul(k).mul(g)), p.y.add(U.wind.y.mul(k).mul(g)), p.z); })(); }
+function swayed(amount: number, tall: number, power = 2) {
+  return Fn((_: any, b: any) => {
+    const k = positionGeometry.z.max(0).pow(power).mul(amount * tall) as any, ph = hash(instanceIndex).mul(6.28), bent = (t: any) => { const g = sin(t.mul(1.3).add(ph)).mul(0.55).add(sin(t.mul(3.7).add(ph.mul(2.3))).mul(0.3)).add(0.7) as any; return vec3(U.wind as any, 0).mul(k.mul(g)); };
+    // Where it was a picture ago. Without this the whole bend counts as movement since then, and leaves smear even in a paused picture.
+    if (b.needsPreviousData?.()) (positionPrevious as any).addAssign(bent(time.sub(deltaTime)));
+    return vec3(positionLocal.add(bent(time)) as any);
+  })();
+}
 /** How much sharper than usual foliage pictures are sampled; the antialiasing over time smooths out the sparkle */
 const CRISP = 1.3;
 /** Averaged alpha thins leaves out with distance; push it back up as smaller mips are used. */

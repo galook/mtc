@@ -80,6 +80,8 @@ export class Simulation {
   /** How fast the brakes come off once released [m/s3]; the braking cues allow for it */ get letGo() { return this.mode === 'raw' ? 60 : LET_GO; }
   get station() { return (this.auto.near.i + this.auto.near.t) * this.road.ds; }
 
+  /** Time asked for so far. `time` moves in whole milliseconds, and a picture drawn by that has the bike 2 cm too far back or forward at 80 km/h. */
+  get clock() { return this.time + this.acc; }
   advance(dtReal: number) { this.acc += Math.min(0.06, dtReal); const h = 0.001; while (this.acc >= h) { this.tick(h); this.acc -= h; } }
 
   tick(h: number) {

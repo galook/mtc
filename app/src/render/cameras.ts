@@ -4,6 +4,7 @@ import type { Sample } from '../sim';
 import { nearest, type RoadPath } from '../world/road';
 import { direct, shotAt, Track, type Shot } from './director';
 import type { Rig } from './rig';
+import { P as LOOK } from './post';
 import { Sight, type P3, type Tree } from './sight';
 import { fallen, Posts, type Moment } from './tripods';
 import { toWorld } from './view';
@@ -14,6 +15,8 @@ export interface Fall { t: number; vx: number; vy: number; shake: number; rider:
 /** The parts of a simulation the cameras read to plan ahead. */
 export interface Film { solids: Solids | null; samples: Sample[]; road: RoadPath; corner: { start: number; end: number; apex: number; left: boolean }; crashAt: number }
 const cl = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x)), turn = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), DEG = 180 / Math.PI;
+/** `x` follows something that went evenly from `was` to `to` since the last picture, with a lag of 1 / `r` seconds. Simply closing a part of the gap lags by a different amount after every long or short picture, and then the bike trembles in the frame. */
+const trail = (x: number, was: number, to: number, r: number, dt: number) => { const lag = (to - was) / (r * dt); return to - lag + (x - was + lag) * Math.exp(-r * dt); };
 /** Eyes a little behind where they really are, so that bars, dash and mirrors fit in the picture; metres from the base of the neck. */
 const EYE = [-0.02, 0.2] as const;
 
@@ -21,7 +24,7 @@ const EYE = [-0.02, 0.2] as const;
 export class Cameras {
   /** True inside a building, see world/walls.ts */ inside: ((x: number, y: number, z: number) => boolean) | null = null;
   mode: CamMode = 'chase'; yaw = 0; orbit = { a: 2.4, e: 0.22, d: 5.2 };
-  private init = false; private hdg = 0; private vz = 0; private at = new THREE.Vector3(); private near = 1; private leaf = 1; private roll = 0; private wide = 0; private face = 0; private lift = 0; private gaze = 0; private tilt = 0; private head = new THREE.Quaternion();
+  private init = false; private hdg = 0; private vz = 0; private at = new THREE.Vector3(); private near = 1; private leaf = 1; /** How far an impact had turned the camera in the last picture */ private shook = new THREE.Vector3(); /** Where the bike, its heading and its lean were in the last picture */ private led = { at: new THREE.Vector3(), f: 0, lean: 0 }; private roll = 0; private wide = 0; private face = 0; private lift = 0; private gaze = 0; private tilt = 0; private head = new THREE.Quaternion();
   private trees: Tree[] = []; private around: Tree[] | null = null; private near0 = new THREE.Vector3(1e9, 1e9, 0); private dodge = 0; private side2 = 0; private side3 = 1; private close = 1; private aim = 0; private both = 0; private pick = 0; private two = false; /** Seconds without seeing either, and how many of them before the camera goes over to the other one */ private blind = 0; private patience = 1.2;
   private sight: Sight | null = null; private spots0: Tree[] = []; private road: RoadPath | null = null; private spots: Posts | null = null; private bend = { start: 0, end: 0 };
   // what is being played: where the bike is along the road, the fall if there is one, and the cut film
@@ -81,8 +84,8 @@ export class Cameras {
     let mode = this.mode; const F = this.film_; if (mode === 'replay') { const s = F?.shots ? shotAt(F.shots, this.T) : null; if (s !== this.shot) { this.shot = s; this.init = false; } mode = !s ? 'chase' : s.kind === 'helmet' ? 'rider' : 'replay'; } else this.shot = null;
     // a bike on its side spins, so then the camera follows where it slides instead of where it points
     const k = rig.k, R = k.R, f = !fall ? Math.atan2(R[3], R[0]) : Math.hypot(fall.vx, fall.vy) > 3.5 || !this.init ? Math.atan2(fall.vy, fall.vx) : this.hdg, lean = Math.atan2(R[7], R[8]), b = rig.at, P = new THREE.Vector3(), T = new THREE.Vector3(), cam = this.cam; let fov = 52, roll = 0; if (!this.init) { this.hdg = this.face = f; this.wide = fall ? 1 : 0; this.roll = 0; }
-    const e = (r: number) => (this.init ? 1 - Math.exp(-dt * r) : 1); this.hdg += turn(f - this.hdg) * e(fall ? 2.2 : 4.2); this.face += turn(f - this.face) * (fall ? e(2.2) : 1);
-    this.wide += ((fall ? 1 : 0) - this.wide) * e(2.5); if (!fall) { this.aim = this.both = this.pick = this.blind = 0; this.patience = 1.2; this.two = false; } const mid = b.clone(), gap = fall?.rider ? Math.hypot(fall.rider.x - b.x, fall.rider.y - b.y) : 0; if (fall?.rider) mid.lerp(new THREE.Vector3(fall.rider.x, fall.rider.y, fall.rider.z), 0.42 * this.wide * cl(1.6 - gap / 14, 0, 1) * (1 - this.aim) + 0.95 * this.aim); this.at.lerp(mid, e(26)); this.vz += (this.at.z - this.vz) * e(7); this.roll += (cl(lean, -1, 1) - this.roll) * e(6); rig.firstPerson(mode === 'rider');
+    const e = (r: number) => (this.init ? 1 - Math.exp(-dt * r) : 1); const ran = this.init && dt > 0, was = this.led; if (!ran) { was.f = f; was.lean = cl(lean, -1, 1); } const h0 = this.hdg + turn(was.f - this.hdg); this.hdg = ran ? turn(trail(this.hdg, h0, h0 + turn(f - was.f), fall ? 2.2 : 4.2, dt)) : f; this.face += turn(f - this.face) * (fall ? e(2.2) : 1);
+    this.wide += ((fall ? 1 : 0) - this.wide) * e(2.5); if (!fall) { this.aim = this.both = this.pick = this.blind = 0; this.patience = 1.2; this.two = false; } const mid = b.clone(), gap = fall?.rider ? Math.hypot(fall.rider.x - b.x, fall.rider.y - b.y) : 0; if (fall?.rider) mid.lerp(new THREE.Vector3(fall.rider.x, fall.rider.y, fall.rider.z), 0.42 * this.wide * cl(1.6 - gap / 14, 0, 1) * (1 - this.aim) + 0.95 * this.aim); const z = this.at.z, bank = cl(lean, -1, 1); if (ran) { for (const c of ['x', 'y', 'z'] as const) this.at[c] = trail(this.at[c], was.at[c], mid[c], 32, dt); this.vz = trail(this.vz, z, this.at.z, 7, dt); this.roll = trail(this.roll, was.lean, bank, 6, dt); } else { this.at.copy(mid); this.vz = mid.z; this.roll = bank; } was.at.copy(mid); was.f = f; was.lean = bank; rig.firstPerson(mode === 'rider');
     // in a narrow street the camera comes closer, or higher when it looks from above, instead of standing inside a house
     const free = (put: (f: number) => void) => { let f = 1; for (; this.inside && f > 0.2; f -= 0.1) { put(f); let ok = true; for (let q = 3; q <= 13 && ok; q++) { const g = q / 12; if (this.inside(this.at.x + (P.x - this.at.x) * g, this.at.y + (P.y - this.at.y) * g, this.at.z + 0.3 + (P.z - this.at.z - 0.3) * g)) ok = false; } if (ok) break; } this.near = Math.min(f, this.near + (f - this.near) * e(2.5));
       // and under overhanging trees: smoothly, and slow to back off again, so that it does not pump in and out along a row of them
@@ -116,7 +119,9 @@ export class Cameras {
         const d = P.distanceTo(T), q = away && F?.track ? F.track.frame({ kind: 'fallen', from: 0, to: 0, at: away }, this.T) : null; if (q) { P.set(...q.eye); T.set(...q.at); fov = narrow(q.fov); } else fov = narrow(cl(2 * Math.atan((2.6 + this.wide * cl(gap * 0.45, 0, 4) * (1 - this.aim)) / Math.max(3, d)) * DEG, 6, 58)); either(0.66); }
       toWorld(P.x, P.y, P.z, cam.position); cam.up.set(0, 1, 0); cam.lookAt(toWorld(T.x, T.y, T.z)); if (roll) cam.rotateZ(-roll);
     }
-    if (fall && fall.shake > 0.004 && mode !== 'orbit') { const s = fall.shake * { chase: 0.02, rider: 0.03, roadside: 0.009, drone: 0.006, replay: 0.009 }[mode] * (fov / 52), t = fall.t; cam.rotateX(s * (Math.sin(t * 71) + 0.5 * Math.sin(t * 113 + 1))); cam.rotateY(s * 0.7 * Math.sin(t * 59 + 2)); cam.rotateZ(s * 0.8 * Math.sin(t * 47 + 4)); }
+    // an impact shakes the picture; the motion blur is told, because a smear in all directions at once only hides what happened
+    const s = fall && fall.shake > 0.004 && mode !== 'orbit' ? fall.shake * { chase: 0.02, rider: 0.03, roadside: 0.009, drone: 0.006, replay: 0.009 }[mode] * (fov / 52) : 0, t = fall?.t ?? 0, jolt = new THREE.Vector3(s * (Math.sin(t * 71) + 0.5 * Math.sin(t * 113 + 1)), s * 0.7 * Math.sin(t * 59 + 2), s * 0.8 * Math.sin(t * 47 + 4));
+    if (s) { cam.rotateX(jolt.x); cam.rotateY(jolt.y); cam.rotateZ(jolt.z); } if (this.init) LOOK.jolt.value.copy(jolt).sub(this.shook); else LOOK.jolt.value.set(0, 0, 0); this.shook.copy(jolt); LOOK.own.value = mode === 'rider' && !fall ? 1.3 : 0;
     if (Math.abs(cam.fov - fov) > 0.05) { cam.fov = fov; cam.updateProjectionMatrix(); } this.init = true;
   }
 

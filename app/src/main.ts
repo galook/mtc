@@ -215,10 +215,10 @@ function frame(now: number) {
   const raw = (now - last) / 1000, dt = Math.min(0.06, raw); last = now; if (ride.hidden || !place || busy || !sim) return;
   held = live && coach.wait(dt); const was = playing;
   if (held) playing = false;
-  if (playing) { if (live) { read(dt); if (!sim.finished || T < doneAt()) { sim.advance(dt * rate); T = Math.max(0, sim.time - 1 / 60); time.max = String(end()); } else { live = false; playing = false; path.set(sim.samples, view.ground.surface, sim.road); icons(); report(); } if ((rep += dt) > 0.25) { rep = 0; report(); } } else { T += dt * rate; if (T >= end()) { T = end(); playing = false; icons(); } } }
+  if (playing) { if (live) { read(dt); if (!sim.finished || T < doneAt()) { sim.advance(dt * rate); T = Math.max(0, sim.clock - 0.0177); /* a sample and a millisecond back, where everything is recorded already */ time.max = String(end()); } else { live = false; playing = false; path.set(sim.samples, view.ground.surface, sim.road); icons(); report(); } if ((rep += dt) > 0.25) { rep = 0; report(); } } else { T += dt * rate; if (T >= end()) { T = end(); playing = false; icons(); } } }
   if (held) playing = was;
   coach.frame(T, dt, live, rate);
-  show(dt); view.render();
+  show(dt); view.render(dt * 1000);
   share.frame();
   recent.pass(canvas, rig.at);
   layout.update({ playing, live: live || waiting, t: T, sim });

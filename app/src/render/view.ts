@@ -79,6 +79,7 @@ export class View {
   }
   /** Keep the shadow maps centred on the action. */
   follow(at: THREE.Vector3) { this.bike.copy(at); const s = this.air.sun; s.target.position.copy(at); s.position.copy(at).addScaledVector(this.air.dir, 400); this.air.sky.position.copy(this.cam.position); }
-  render() { const t = performance.now(), dt = Math.min(100, Math.max(4, t - this.last)); this.last = t; P.shutter.value = Math.min(1, (0.5 * 16.7) / dt); const rig = this.root.getObjectByName('rig'), maps = ((this.csm as any)?.lights ?? []) as { shadow: THREE.LightShadow }[]; this.shade.choose(maps, this.cam, this.air.dir, this.bike); lookBack(this.r, this.scene, this.cam, rig?.getObjectByName('steer'), [rig?.getObjectByName('mirrorL'), rig?.getObjectByName('mirrorR')], rig ? [rig, ...this.fine] : [], maps); (this.isWet ? this.rainy! : this.dry).render(); }
+  /** `ms` is how much time passed between the last picture and this one, for the ride and the cameras. The clock says something else when pictures are late. */
+  render(ms?: number) { const t = performance.now(), dt = Math.min(100, Math.max(4, ms ?? t - this.last)); this.last = t; P.shutter.value = Math.min(1, (0.5 * 16.7) / dt); const rig = this.root.getObjectByName('rig'), maps = ((this.csm as any)?.lights ?? []) as { shadow: THREE.LightShadow }[]; this.shade.choose(maps, this.cam, this.air.dir, this.bike); lookBack(this.r, this.scene, this.cam, rig?.getObjectByName('steer'), [rig?.getObjectByName('mirrorL'), rig?.getObjectByName('mirrorR')], rig ? [rig, ...this.fine] : [], maps); (this.isWet ? this.rainy! : this.dry).render(); }
 }
 export const toWorld = (x: number, y: number, z: number, o = new THREE.Vector3()) => o.set(x, z, -y);
