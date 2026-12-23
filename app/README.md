@@ -13,7 +13,14 @@ It needs an internet connection for the maps, terrain and aerial photos, and a b
 
 A ride covers the whole road that is built, about 850 m. "Just the bend" keeps to the chosen bend; the charts are about that bend either way.
 
-Keys: W throttle, S brake, Space rear brake, A and D left and right, Q and E hang off (no help mode), R start again, O settings, I ride data, H hide everything but the picture, 1 to 6 views.
+Keys: W throttle, S brake, A and D left and right, or the arrow keys, Space rear brake, Q and E hang off (no help mode), R start again, O settings, I ride data, H hide everything but the picture, 1 to 6 views.
+
+They work by their place on the keyboard, so they lie under the same fingers on a Czech or French one. A tap is a little, holding on is more, and of two opposite keys the last one pressed counts.
+
+- "You, assisted": the rider balances and follows the road, A and D move the bike across it. A held key stops short of the edge, and moving across takes only the grip the bend leaves over.
+- "You, no help": A and D say how far to lean, letting go brings the bike upright, and nobody follows the road for you. The rider's arms still balance and countersteer, because on or off is too coarse for that. A key asks for about the lean the next stretch of road needs, on a straight only a little, and brakes less the further the bike leans. Thumbs and gamepads get all they ask for.
+
+`src/app/keys.ts` is where keys become hands and feet, `HANDS` and the numbers below it in `src/sim.ts` are what the rider makes of them. `tools/keys.ts` rides every bend that way.
 
 On a phone: the left thumb steers, the right thumb pushes up for throttle and down to brake, and a button works the rear brake. Settings has "This device" at the end, with tilt steering and the picture detail. Phones start with the light set of textures; `?detail=full` or `?detail=light` in the address asks for one.
 

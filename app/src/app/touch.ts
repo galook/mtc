@@ -120,7 +120,7 @@ export class Touch {
   private set(st: State) {
     this.state = st; this.p.ride.dataset.touch = st; if (st === 'off') { this.steer.let(); this.lever.let(); return; }
     this.p.hold(st !== 'go'); this.p.hint.hidden = st !== 'ready'; this.pause.replaceChildren(icon(st === 'rest' ? 'play' : 'pause')); this.pause.setAttribute('aria-label', st === 'rest' ? 'Ride on' : 'Pause');
-    if (st === 'ready') this.p.hint.textContent = `${this.mode === 'assist' ? `The rider balances. ${this.tilt.checked ? 'Tilt the phone' : 'Your left thumb'} moves you across the lane` : `Nobody balances for you. ${this.tilt.checked ? 'Tilt right' : 'Push your left thumb right'} to turn right`}. Right thumb: up for throttle, down to brake. Touch a control to set off.`;
+    if (st === 'ready') this.p.hint.textContent = `${this.mode === 'assist' ? `The rider balances. ${this.tilt.checked ? 'Tilt the phone' : 'Your left thumb'} moves you across the lane` : `Nobody follows the road for you. ${this.tilt.checked ? 'Tilt the phone' : 'Push your left thumb'} to the side you want to lean, and let go to come upright`}. Right thumb: up for throttle, down to brake. Touch a control to set off.`;
   }
 
   /** A new ride. Yours waits until a thumb is on the controls, because the bike starts at speed. */

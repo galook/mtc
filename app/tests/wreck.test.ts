@@ -15,7 +15,7 @@ function ride(R: number, deg: number, o: Partial<Conditions> = {}, rail: boolean
 }
 describe('coming apart in a crash', () => {
   it('keeps the bike whole on a clean ride', () => { const { s } = ride(40, 90, { maxLean: 36 }, true); expect(s.outcome).toBe('made it'); expect(s.wreck).toBeNull(); expect(s.samples.every((q) => !q.bits)).toBe(true); });
-  it('loses more parts in a faster crash', () => { const slow = ride(14, 170, { cornerSpeed: 42, surface: 'oil' }).s, fast = ride(40, 90, { cornerSpeed: 60 }, false, { throttle: 1, steer: 0.25 }).s; console.log('lost', slow.wreck!.lost, 'and', fast.wreck!.lost); expect(slow.wreck!.lost).toBeGreaterThan(0); expect(slow.wreck!.lost).toBeLessThan(9); expect(fast.wreck!.lost).toBeGreaterThan(slow.wreck!.lost); });
+  it('loses more parts in a faster crash', () => { const slow = ride(14, 170, { cornerSpeed: 42, surface: 'oil' }).s, fast = ride(40, 90, { cornerSpeed: 60, tc: false }, false, { throttle: 1, steer: 1 }).s; console.log('lost', slow.wreck!.lost, 'and', fast.wreck!.lost); expect(slow.wreck!.lost).toBeGreaterThan(0); expect(slow.wreck!.lost).toBeLessThan(9); expect(fast.wreck!.lost).toBeGreaterThan(slow.wreck!.lost); });
   it('comes apart the same way every time, so the ride can be replayed', () => { const a = ride(40, 90, { cornerSpeed: 90 }).s, b = ride(40, 90, { cornerSpeed: 90 }).s; expect(a.wreck!.lost).toBeGreaterThan(2); expect(a.samples.at(-1)!.bits).toEqual(b.samples.at(-1)!.bits); expect(a.wreck!.shards).toEqual(b.wreck!.shards); });
   it('leaves every part and chip lying on the ground', () => {
     const { s } = ride(40, 90, { cornerSpeed: 90 }), last = s.samples.at(-1)!, h = (x: number, y: number) => s.surface.height(x, y);

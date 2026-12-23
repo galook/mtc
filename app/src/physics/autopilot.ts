@@ -39,9 +39,9 @@ export function planLine(road: RoadPath, c: Conditions, corner: { start: number;
 
 /** Follows a line with lean and holds a speed plan. Everything goes through the real controls. */
 export class Autopilot {
-  lean = new LeanController(); near: Nearest = { i: 0, t: 0, d: 0, dist: 0 }; private hint = -1; private ie = 0; private thr = 0.03; private br = 0; private iv = 0; target = 0; wn = 1.5; tp = 0.28; /** Metres to the left of the planned line the rider wants to be, and how fast that is changing [m/s] */ shift = 0; shiftRate = 0;
+  lean = new LeanController(); near: Nearest = { i: 0, t: 0, d: 0, dist: 0 }; private hint = -1; private ie = 0; private thr = 0.03; private br = 0; private iv = 0; target = 0; wn = 1.5; tp = 0.28; /** Metres to the left of the planned line the rider wants to be, how fast that is changing [m/s], and how fast that is changing in turn [m/s2] */ shift = 0; shiftRate = 0; shiftPush = 0;
   constructor(public line: Line, public c: Conditions) {}
-  reset(b: Bike) { this.hint = -1; this.ie = 0; this.iv = 0; this.thr = 0.03; this.br = 0; this.shift = this.shiftRate = 0; this.lean.reset(b.lean); }
+  reset(b: Bike) { this.hint = -1; this.ie = 0; this.iv = 0; this.thr = 0.03; this.br = 0; this.shift = this.shiftRate = this.shiftPush = 0; this.lean.reset(b.lean); }
 
   /** Where on the road the ride starts, for roads that pass the same spot twice. */
   at(i: number) { this.hint = i; }
@@ -58,7 +58,7 @@ export class Autopilot {
     const T = 0.3, w = this.wn * (1 - 0.2 * clamp((7 - v) / 3, 0, 1)) * (1 - 0.2 * clamp((b.R[6] - 0.06) / 0.14, 0, 1)), /* a steep climb takes weight off the front, so the bike answers less and gets a gentler hand */ k1 = w * w * w * T, k2 = 3 * w * w * T, k3 = Math.max(0, 3 * w * T - 1);
     const aff = v * v * k, aNow = -G * Math.tan(this.lean.ref * 0.87);
     this.ie = clamp(this.ie + off * dt, -1.5, 1.5);
-    const cap = Math.max(0.8 * this.line.mu * G, Math.abs(aff)), want = aff - k1 * (e + 0.25 * this.ie) - k2 * v * Math.sin(clamp(he, -0.7, 0.7)) - k3 * (aNow - v * v * l.k[n.i]), a = clamp(want, -cap, cap);
+    const cap = Math.max(0.8 * this.line.mu * G, Math.abs(aff)), want = aff + this.shiftPush - k1 * (e + 0.25 * this.ie) - k2 * v * Math.sin(clamp(he, -0.7, 0.7)) - k3 * (aNow - v * v * l.k[n.i] - this.shiftPush), a = clamp(want, -cap, cap);
     // hanging off to the inside lets the bike stay more upright
     const hangHelp = ((b.p.m.rider + 0.75 * b.p.riderLowerMass) * b.hang) / (b.totalMass * b.cgHeight);
     return clamp(-leanFor(a, b.cgHeight) + hangHelp, -1.05, 1.05);
