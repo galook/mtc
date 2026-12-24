@@ -1,5 +1,8 @@
 import './sound.css';
 import { h, s } from '../app/dom';
+import { ask } from '../net';
+import file from './real.bin?url';
+import { unpack } from './real';
 import { Scene, type Moment } from './scene';
 import { HEAD, P } from './synth';
 import worklet from './worklet.ts?worker&url';
@@ -40,8 +43,10 @@ export class Sound {
     if (e.type !== 'pointerup') this.first = !this.ctx && this.button.contains(e.target as Node); if (this.ctx) { if (!this.allowed || this.playing) this.start(); return; }
     if (this.el.hidden) return; // an old browser, or a page not served securely: no sound and no button
     const ctx = (this.ctx = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 })); this.rest(); this.allowed = ctx.state === 'running';
-    ctx.audioWorklet.addModule(worklet).then(() => { this.node = new AudioWorkletNode(ctx, 'ride', { numberOfInputs: 0, outputChannelCount: [2] }); this.node.connect(ctx.destination); }).catch((x) => console.error('No sound:', x));
+    ctx.audioWorklet.addModule(worklet).then(() => { this.node = new AudioWorkletNode(ctx, 'ride', { numberOfInputs: 0, outputChannelCount: [2] }); this.node.connect(ctx.destination); return this.learn(this.node); }).catch((x) => console.error('No sound:', x));
   };
+  /** The recordings come after the synthesiser. Without them the exhaust, the wind and the tyres are still heard. */
+  private async learn(node: AudioWorkletNode) { try { const real = await ask(file, (b) => b.arrayBuffer().then(unpack)); if (real) node.port.postMessage(real, real.pieces.map((p) => p.sound.buffer)); } catch (x) { console.warn('The recorded sounds are missing:', x); } }
   /** The click that first lets sound out is meant to do just that, so on the button it does not also mute. */
   private press() { const first = this.first; this.first = false; if (first && !this.muted) return; this.muted = !this.muted; if (!this.muted && this.volume === 0) this.volume = 0.7; this.keep(); this.show(); }
   private keep() { try { localStorage.setItem(KEY, JSON.stringify({ volume: this.volume, muted: this.muted })); } catch { /* nothing to be done */ } }

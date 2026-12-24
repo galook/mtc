@@ -20,9 +20,13 @@ class Recent {
   }
   /** Called after every drawn frame with where the bike is: keeps a picture when it first reaches the middle of the bend. */
   pass(canvas: HTMLCanvasElement, at: { x: number; y: number }) {
-    const b = this.now; if (!b || Math.hypot(at.x - this.apex[0], at.y - this.apex[1]) > 5) return; this.now = null;
-    const o = document.createElement('canvas'), k = Math.max(W / canvas.width, H / canvas.height), w = canvas.width * k, h = canvas.height * k; o.width = W; o.height = H;
-    const g = o.getContext('2d')!; g.imageSmoothingQuality = 'high'; g.drawImage(canvas, (W - w) / 2, (H - h) / 2, w, h); b.shot = o.toDataURL('image/jpeg', 0.75); this.save();
+    const b = this.now; if (!b || Math.hypot(at.x - this.apex[0], at.y - this.apex[1]) > 5) return; this.now = null; void this.keep(canvas, b).catch(() => { /* then the bend has no picture */ });
+  }
+  /** Reading the picture back at once would hold the ride up, so the browser takes a copy and works on it meanwhile. */
+  private async keep(canvas: HTMLCanvasElement, b: Ridden) {
+    const from = await createImageBitmap(canvas), k = Math.max(W / from.width, H / from.height), w = from.width * k, h = from.height * k, o = document.createElement('canvas'); o.width = W; o.height = H;
+    const g = o.getContext('2d')!; g.imageSmoothingQuality = 'high'; g.drawImage(from, (W - w) / 2, (H - h) / 2, w, h); from.close(); const jpeg = await new Promise<Blob | null>((r) => o.toBlob(r, 'image/jpeg', 0.75)); if (!jpeg) return;
+    const read = new FileReader(); await new Promise((r) => { read.onloadend = r; read.readAsDataURL(jpeg); }); if (typeof read.result === 'string') { b.shot = read.result; this.save(); }
   }
   clear() { this.list = []; this.now = null; this.save(); }
   private save() { try { localStorage.setItem(KEY, JSON.stringify(this.list)); } catch { /* full or not allowed: the list still works until the page closes */ } }

@@ -13,7 +13,7 @@ export function sunAt(lat: number, lon: number, month: number, hour: number): TH
 const SUN = 1, SKY = 0.95, /** How thick the layer of haze or fog is that one looks through to see the sky [m] */ LAYER = 260, /** The film curve in post.ts wants more light than the middle grey aimed for here */ LIFT = 2.1;
 export class Atmosphere {
   sky = new SkyMesh(); sun = new THREE.DirectionalLight(0xffffff, 1); dir = new THREE.Vector3(0.3, 0.8, 0.2); exposure = 1; dark = 0; /** 0 while the sun is up, 1 once it is properly dark */ night = 0; /** How far the camera corrects the colour of the light */ balance = new THREE.Vector3(1, 1, 1);
-  private envScene = new THREE.Scene(); private envSky = new SkyMesh(); private floor: THREE.Mesh; private pm: THREE.PMREMGenerator; private env: THREE.RenderTarget | null = null;
+  private envScene = new THREE.Scene(); private envSky = new SkyMesh(); private floor: THREE.Mesh; private pm: THREE.PMREMGenerator; private env: THREE.CubeRenderTarget | null = null;
   private haze = uniform(new THREE.Color(0.6, 0.7, 0.85)); private glow = uniform(new THREE.Color(1, 0.9, 0.7)); private dens = uniform(0.00005); private mist = uniform(0); private mistE = uniform(0); private airE = uniform(0); private sunU = uniform(new THREE.Vector3(0, 1, 0)); private grey = uniform(0); private greyC = uniform(new THREE.Color(0.5, 0.53, 0.57)); private probe = new THREE.RenderTarget(32, 32, { type: THREE.HalfFloatType });
   constructor(private r: THREE.WebGPURenderer, private scene: THREE.Scene) {
     this.pm = new THREE.PMREMGenerator(r as any); this.floor = new THREE.Mesh(new THREE.CircleGeometry(4000, 24).rotateX(-Math.PI / 2), new THREE.MeshBasicNodeMaterial()); this.floor.position.y = -30; this.envScene.add(this.envSky, this.floor);
@@ -23,9 +23,9 @@ export class Atmosphere {
   }
   /** How much of the view a metre of air takes away */ get murk() { return this.dens.value; }
   /** Colour of the sky just above the horizon */ get horizon() { return this.haze.value; }
-  private turn = 0;
+  private turn = 0; private lens = new THREE.PerspectiveCamera(50, 1, 1, 60000);
   private async look(dir: THREE.Vector3, fov: number): Promise<THREE.Color> {
-    const cam = new THREE.PerspectiveCamera(fov, 1, 1, 60000); cam.up.set(Math.abs(dir.y) > 0.9 ? 1 : 0, Math.abs(dir.y) > 0.9 ? 0 : 1, 0); cam.lookAt(dir); cam.updateMatrixWorld(); ((this.r as any)._nodes ?? (this.r as any).nodes)?.nodeFrame?.update(); const old = this.r.getRenderTarget(), tm = this.r.toneMapping; this.r.toneMapping = THREE.NoToneMapping; this.r.setRenderTarget(this.probe); this.r.render(this.envScene, cam); this.r.setRenderTarget(old); this.r.toneMapping = tm;
+    const cam = this.lens; cam.fov = fov; cam.updateProjectionMatrix(); cam.up.set(Math.abs(dir.y) > 0.9 ? 1 : 0, Math.abs(dir.y) > 0.9 ? 0 : 1, 0); cam.lookAt(dir); cam.updateMatrixWorld(); ((this.r as any)._nodes ?? (this.r as any).nodes)?.nodeFrame?.update(); const old = this.r.getRenderTarget(), tm = this.r.toneMapping; this.r.toneMapping = THREE.NoToneMapping; this.r.setRenderTarget(this.probe); this.r.render(this.envScene, cam); this.r.setRenderTarget(old); this.r.toneMapping = tm;
     const px = (await this.r.readRenderTargetPixelsAsync(this.probe, 0, 0, 32, 32)) as unknown as Uint16Array, c = [0, 0, 0]; const n = 32 * 32; for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) c[k] += Math.min(60, THREE.DataUtils.fromHalfFloat(px[i * 4 + k])) / n; return new THREE.Color(c[0], c[1], c[2]);
   }
   /** Matches sun, sky, haze and exposure to the conditions. Sun and sky keep their real brightness ratio. */
@@ -48,6 +48,6 @@ export class Atmosphere {
     const H = this.haze.value, bright = 0.52 / Math.max(0.01, (H.r + H.g + H.b) / 3), foggy = Math.min(1, c.fog * 2.5); if (bright < this.exposure) this.exposure *= (bright / this.exposure) ** foggy; this.exposure *= LIFT; this.dark = Math.max(c.fog * 0.5, rain * 0.45, Math.min(1, Math.max(0, 1 - up * 5)));void warm;
     this.night = Math.max(0, Math.min(1, 0.12 - up * 6)); const il = [z.r, z.g, z.b].map((k, i) => (this.sun.intensity * day2 * [this.sun.color.r, this.sun.color.g, this.sun.color.b][i]) / Math.PI + k), im = (il[0] + il[1] + il[2]) / 3, w = il.map((k) => Math.max(0.7, Math.min(1.5, (im / Math.max(1e-5, k)) ** 0.5))), wl = 0.25 * w[0] + 0.6 * w[1] + 0.15 * w[2]; this.balance.set(w[0] / wl, w[1] / wl, w[2] / wl);
 
-    this.mistE.value = this.mist.value; this.airE.value = 1; this.env?.dispose(); this.env = this.pm.fromScene(this.envScene, 0, 1, 20000); this.scene.environment = this.env.texture; this.scene.environmentIntensity = SKY;
+    this.mistE.value = this.mist.value; this.airE.value = 1; /* always the same texture: a new one makes the renderer build every material again, a third of a second */ this.env = this.pm.fromScene(this.envScene, 0, 1, 20000, { renderTarget: this.env }); this.scene.environment = this.env.texture; this.scene.environmentIntensity = SKY;
   }
 }

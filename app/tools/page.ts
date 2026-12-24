@@ -18,10 +18,11 @@ export async function openPage(): Promise<Page> {
     const port = await new Promise<string>((ok, no) => { let all = ''; c.stderr.on('data', (d) => { all += d; const m = /ws:\/\/[^:]+:(\d+)/.exec(all); if (m) ok(m[1]); }); c.on('exit', () => no(new Error(`Chrome stopped: ${all}`))); });
     const tab = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json() as { webSocketDebuggerUrl: string }, ws = new WebSocket(tab.webSocketDebuggerUrl), wait = new Map<number, (m: any) => void>(); let id = 0;
     await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; }); ws.onmessage = (e) => { const m = JSON.parse(String(e.data)); wait.get(m.id)?.(m); wait.delete(m.id); };
-    const send = (method: string, params: object, minutes = 1) => new Promise<any>((ok, no) => { const late = setTimeout(() => no(new Error('The page took too long')), minutes * 60000); wait.set(++id, (m) => { clearTimeout(late); if (m.error) no(new Error(m.error.message)); else ok(m.result); }); ws.send(JSON.stringify({ id, method, params })); });
+    const send = (method: string, params: object = {}, minutes = 1) => new Promise<any>((ok, no) => { const late = setTimeout(() => no(new Error('The page took too long')), minutes * 60000); wait.set(++id, (m) => { clearTimeout(late); if (m.error) no(new Error(m.error.message)); else ok(m.result); }); ws.send(JSON.stringify({ id, method, params })); });
     return {
-      close, go: async (path) => { await send('Page.navigate', { url: new URL(path, server.resolvedUrls!.local[0]).href }); },
+      close, send, go: async (path) => { await send('Page.navigate', { url: new URL(path, server.resolvedUrls!.local[0]).href }); },
       run: async (expression, minutes) => { const r = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, minutes); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description?.split('\n')[0] ?? 'The page failed'); return r.result.value; },
     };
   } catch (e) { await close(); throw e; }
 }
+export interface Page { /** Any other command of Chrome's debugging protocol */ send(method: string, params?: object, minutes?: number): Promise<any> }
