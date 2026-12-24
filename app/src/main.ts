@@ -27,6 +27,7 @@ import { PathLine } from './render/pathline';
 import { Rig } from './render/rig';
 import { Scars } from './render/scars';
 import { Shards } from './render/shards';
+import { Sharpness } from './render/sharpness';
 import { toWorld, View } from './render/view';
 import { PIECES, PN, shakeAt } from './ride/wreck';
 import type { Hint } from './world/turns';
@@ -73,8 +74,8 @@ coach.mount(stage, dock);
 const scenery = once(() => view.init()), models = once(() => rig.load(applyConditions(c)));
 const boot = once(async () => { await scenery(); await models(); rig.colour('#a3130f'); shards.paint.set('#a3130f'); view.root.add(rig.group, path.mesh, oldPath.mesh, scars.mesh, shards.mesh); view.scene.add(fx.mesh, rain.mesh); lighten(view); ready = true; view.r.setAnimationLoop(frame); });
 let dash: Dash | null = null; /** The view to go back to after the replay from the result card */ let before: CamMode | null = null;
-const icons = () => { playB.replaceChildren(icon(playing ? 'pause' : 'play')); playB.setAttribute('aria-label', playing ? 'Pause' : 'Play'); playB.disabled = live; time.disabled = live; }, setCam = (v: CamMode) => { before = null; cam.set(v); lines(v !== 'chase' && v !== 'rider'); if (cams) { cams.mode = v; cams.yaw = 0; cams.cut(); } }, panels = () => { ride.classList.toggle('bare'); fit(); };
-const fit = () => { const b = stage.getBoundingClientRect(); if (b.width > 10) view.size(Math.round(b.width), Math.round(b.height), dpr); }; let dpr = Math.min(devicePixelRatio, 1.5); new ResizeObserver(() => ready && place && fit()).observe(stage);
+const icons = () => { playB.replaceChildren(icon(playing ? 'pause' : 'play')); playB.setAttribute('aria-label', playing ? 'Pause' : 'Play'); playB.disabled = live; time.disabled = live; }, setCam = (v: CamMode) => { before = null; cam.set(v); lines(v !== 'chase' && v !== 'rider'); if (cams) { cams.mode = v; cams.yaw = 0; cams.cut(); if (playing && !busy && sharp.jump(performance.now())) fit(); } }, panels = () => { ride.classList.toggle('bare'); fit(); };
+const fit = () => { const b = stage.getBoundingClientRect(); if (b.width > 10) view.size(Math.round(b.width), Math.round(b.height), sharp.now); }, sharp = new Sharpness(Math.min(devicePixelRatio, 1.5), () => devicePixelRatio); new ResizeObserver(() => ready && place && fit()).observe(stage);
 
 /** The graphics are gone for this page. On the map that does not matter until a bend is picked. */
 let dark = false; /** Address of the bend being built, unless it came from the address */ let next: string | null = null;
@@ -90,10 +91,23 @@ async function open(la: number, lo: number, hint?: Hint, linked?: Linked) {
     bend = { lat: la, lon: lo, hint };
     share.close();
     if (linked) await restore(linked);
-    credit.textContent = p.credit.join(' · '); build(); await begin(); canvas.focus();
+    credit.textContent = p.credit.join(' · '); build(); await begin(); await warm(); canvas.focus();
     recent.add(p, la, lo, hint);
   } catch (e) { console.error(e); picker.open(); picker.say(told(e), true); ride.hidden = true; place = null; } finally { busy = false; loading.hidden = true; }
   address();
+}
+
+/** Behind the loading card: draws everything once from the saddle, where the mirrors and the dash are seen as well, and then finds out how sharp a picture this graphics card can take. */
+async function warm() {
+  if (!cams) return; const v = cams.mode, at = T; cams.mode = 'rider'; seek(at); await coach.ready(sim!); show(0); await view.warm(); cams.mode = v; seek(at);
+  if (v === 'replay') for (let i = 0; i < 100 && !cams.planned; i++) show(0);
+  for (let i = 0; i < 2; i++) { const ms = await pace(), again = ms > 0 && sharp.measured(ms, performance.now()); fit(); /* also fits the shadows to this view */ if (!again) break; }
+  seek(at);
+}
+/** How long a picture takes at the moment [ms], with two under way so that neither the page nor the graphics card waits for the other. NaN where nobody can tell. */
+async function pace(): Promise<number> {
+  const draw = () => { view.next(); view.render(); return view.drawn(); }; show(0); for (let i = 0; i < 2; i++) if (!draw()) return NaN;
+  const took: number[] = []; let open = draw(), t = 0; for (let i = 0; i < 13; i++) { const next = draw(); await open; const now = performance.now(); if (i > 2) took.push(now - t); t = now; open = next; } await open; return took.sort((a, b) => a - b)[took.length >> 2]; // the quicker ones: other programs hold up a picture now and then
 }
 
 // ---- sharing: the address holds the bend and every setting that was changed
@@ -140,7 +154,7 @@ async function begin(keep = false) {
 /** `have` tells which ride the samples hold, so starting it again needs no waiting. While `waiting`, the ride on screen is an old one and its end is no result. */
 const rides = new Rides(); let extent: Extent = 'road', have = '', waiting = false;
 function start(at: number, keep: boolean) {
-  if (before) setCam(before);
+  if (before) setCam(before); if (!busy && !keep && sharp.jump(performance.now())) fit();
   rig.setup(applyConditions(c)); T = at; fx.clear(); lastFx = null; playing = true; hint.hidden = !live; hint.textContent = mode === 'assist' ? 'The rider balances and follows the road. W throttle, S brake, A and D move across the lane.' : 'Hold A or D to lean into a bend, let go to come upright. Nobody follows the road for you. W throttle, S brake, Space rear brake, Q and E hang off.'; time.max = String(end()); icons(); report(); if (!keep) cams?.cut();
   coach.begin(sim!, mode, place!, flip);
   if (live) hint.hidden = true; // the card before the ride shows the keys
@@ -208,8 +222,7 @@ function show(dt: number) {
 const windXZ = () => { const a = (c.windFrom * Math.PI) / 180, w = c.windSpeed / 3.6; return { x: -Math.sin(a) * w, z: Math.cos(a) * w }; };
 /** The ridden line is a study aid: shown from outside, hidden when you ride along. */
 const lines = (on: boolean) => { path.show = oldPath.show = on; path.mesh.visible = on && path.ready; oldPath.mesh.visible = on && oldPath.ready; };
-/** Sharpness that proved too slow, and when it may be tried again. A 60 Hz screen never reports less than 16.7 ms, so anything that holds 60 counts as fast. */
-let last = 0, slow: number[] = [], rep = 0; const lid = { at: 2, until: 0, wait: 8000 };
+let last = 0, rep = 0;
 function frame(now: number) {
   hear(now);
   const raw = (now - last) / 1000, dt = Math.min(0.06, raw); last = now; if (ride.hidden || !place || busy || !sim) return;
@@ -225,7 +238,7 @@ function frame(now: number) {
   path.upTo(layout.shown);
   view.aside(...layout.middle(calm.matches));
   // trade sharpness for smoothness when the machine cannot keep up
-  if (raw < 0.12 && !document.hidden) { slow.push(raw); if (slow.length === 50) { slow.sort((x, y) => x - y); const m = slow[25]; slow = []; if (now > lid.until) lid.at = 2; const nx = m > 0.0215 ? Math.max(0.75, dpr * 0.86) : m < 0.0175 ? Math.min(devicePixelRatio, lid.at, dpr * 1.08) : dpr; if (nx < dpr - 0.03) { lid.at = dpr * 0.95; lid.until = now + (lid.wait = Math.min(240000, lid.wait * 2)); } if (Math.abs(nx - dpr) > 0.03) { dpr = nx; fit(); } } }
+  if (raw < 0.12 && !document.hidden && sharp.drawn(raw * 1000, now)) fit();
 }
 const doneAt = () => { if (sim!.down) return sim!.settledAt < 0 ? Infinity : sim!.settledAt; if (sim!.finished) fin ||= sim!.time; else fin = 0; return fin + Math.min(1.8, sim!.tail); }; let fin = 0;
 if (!canDraw()) noGraphics();
@@ -233,4 +246,4 @@ view.r.init().catch(noGraphics);
 // what did not load gets another chance with the first bend, so that is not worth a word yet
 boot().catch((e) => { console.error(e); if (!OURS.has((e as Error)?.message)) picker.say('This browser cannot start 3D graphics (it needs WebGPU or WebGL 2).', true); });
 const linked = readLink(location.hash); if (linked) open(linked.lat, linked.lon, linked.hint, linked); else picker.open();
-if (import.meta.env.DEV) Object.assign(window as any, { app: { view, picker, rig, c, tele, panel, setCam, begin, changed, seek, open, layout, get sim() { return sim; }, get T() { return T; }, get dpr() { return dpr; }, pause: () => { playing = false; icons(); }, play: () => { playing = true; icons(); }, build, coach, keep: () => (tele as any).keep.click(), mode: (m: Mode) => { who.set(m); mode = m; begin(); }, frame: () => { show(1 / 60); view.render(); }, /** Saves the ride on screen for tools/blender/film.py, for example app.film({ name: 'furka', from: 2, to: 8 }) */ film: async (o?: import('./render/film').FilmOptions) => { const was = playing; view.r.setAnimationLoop(null); cams?.cut(); try { return await (await import('./render/film')).film({ view, rig: rig.group, conditions: c, end: end(), at: (t, dt) => { playing = true; T = t; show(dt); } }, o); } finally { playing = was; view.r.setAnimationLoop(frame); } } } });
+if (import.meta.env.DEV) Object.assign(window as any, { app: { view, picker, rig, c, tele, panel, setCam, begin, changed, seek, open, layout, get sim() { return sim; }, get T() { return T; }, get dpr() { return sharp.now; }, pause: () => { playing = false; icons(); }, play: () => { playing = true; icons(); }, build, coach, keep: () => (tele as any).keep.click(), mode: (m: Mode) => { who.set(m); mode = m; begin(); }, frame: () => { show(1 / 60); view.render(); }, /** Saves the ride on screen for tools/blender/film.py, for example app.film({ name: 'furka', from: 2, to: 8 }) */ film: async (o?: import('./render/film').FilmOptions) => { const was = playing; view.r.setAnimationLoop(null); cams?.cut(); try { return await (await import('./render/film')).film({ view, rig: rig.group, conditions: c, end: end(), at: (t, dt) => { playing = true; T = t; show(dt); } }, o); } finally { playing = was; view.r.setAnimationLoop(frame); } } } });

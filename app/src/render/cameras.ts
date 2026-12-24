@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import type { Solids } from '../ride/solids';
 import type { Sample } from '../sim';
 import { nearest, type RoadPath } from '../world/road';
-import { direct, shotAt, Track, type Shot } from './director';
+import { directing, shotAt, Track, type Plan, type Shot } from './director';
 import type { Rig } from './rig';
 import { Sight, type P3, type Tree } from './sight';
 import { fallen, Posts, type Moment } from './tripods';
@@ -25,7 +25,7 @@ export class Cameras {
   private trees: Tree[] = []; private around: Tree[] | null = null; private near0 = new THREE.Vector3(1e9, 1e9, 0); private dodge = 0; private side2 = 0; private side3 = 1; private close = 1; private aim = 0; private both = 0; private pick = 0; private two = false; /** Seconds without seeing either, and how many of them before the camera goes over to the other one */ private blind = 0; private patience = 1.2;
   private sight: Sight | null = null; private spots0: Tree[] = []; private road: RoadPath | null = null; private spots: Posts | null = null; private bend = { start: 0, end: 0 };
   // what is being played: where the bike is along the road, the fall if there is one, and the cut film
-  private film_: { samples: Sample[]; n: number; fall: { from: number; at: P3 }[] | null; /** The bike has come to rest in a live ride */ still: boolean; shots: Shot[] | null; track: Track | null; calm: boolean } | null = null; private T = 0; private station = -1; private shot: Shot | null = null; private stood: P3 | null = null;
+  private film_: { samples: Sample[]; n: number; fall: { from: number; at: P3 }[] | null; /** The bike has come to rest in a live ride */ still: boolean; shots: Shot[] | null; track: Track | null; calm: boolean; /** The cuts being planned */ work?: Generator<void, Plan>; far?: number } | null = null; private T = 0; private station = -1; private shot: Shot | null = null; private stood: P3 | null = null;
   constructor(private cam: THREE.PerspectiveCamera, private height: (x: number, y: number) => number) {}
 
   /** Learn the bend and what stands around it. Where to film from is worked out when a view first asks for it. */
@@ -44,12 +44,19 @@ export class Cameras {
     let a = 0, b = sm.length - 1; while (b - a > 1) { const m = (a + b) >> 1; if (sm[m].t <= T) a = m; else b = m; } const q = sm[a], down = f.crashAt > 0 && q.pose[15] > 0;
     if (!down) this.station = q.s / f.road.ds; else if (this.station < 0 || !this.init) this.station = (sm.find((p) => p.pose[15] > 0) ?? q).s / f.road.ds;
     // the chosen bend is worked out on its first picture, not when someone picks the view, and the rest of the road a piece at a time
-    const D = f.road.ds, ahead = live ? this.station + 200 / D : sm[sm.length - 1].s / D; this.posts.ready(this.station, this.mode === 'roadside' ? ahead : this.station);
+    const until = performance.now() + (this.mode === 'replay' ? 9 : 3), D = f.road.ds, ahead = live ? this.station + 200 / D : sm[sm.length - 1].s / D; this.posts.ready(this.station, this.mode === 'roadside' ? ahead : this.station, until);
     if (this.mode === 'roadside' && f.crashAt > 0 && !this.film_.fall) this.film_.fall = this.after(f, live);
     // where the bike stops in a live ride was a guess, so once it lies still, look again whether it can be seen
     if (this.mode === 'roadside' && live && down && !this.film_.still && this.film_.fall?.length && q.v < 0.5 && T > f.crashAt + 1) { this.film_.still = true; const l = this.film_.fall, now = l[l.length - 1].at, at = fallen(new Track(f, this.sight).moments(T - 0.2, T), this.sight, now)[0].at; const bike = (e: P3) => this.shows(e, [q.pose[0], q.pose[1], q.pose[2] + 0.2]), man = (e: P3) => (q.body ? this.shows(e, [q.body[0], q.body[1], q.body[2] + 0.2]) : 0); if (at !== now && Math.max(bike(at), man(at)) > Math.min(0.5, Math.max(bike(now), man(now)))) { l.push({ from: T, at }); this.cut(); this.aim = this.pick = man(at) > bike(at) + 0.2 ? 1 : 0; } /* a bike far down the slope may be out of sight from everywhere: then stay with the rider */ }
-    if (this.mode === 'replay' && !live && !this.film_.shots) { const d = direct(f, this.sight!, this.posts.pods(sm[0].s / D, sm.reduce((m, p) => Math.max(m, p.s), 0) / D), calm); this.film_.shots = d.shots; this.film_.track = d.track; }
+    if (!live && !this.film_.shots) this.plan(f, until);
   }
+  /** Works on the cuts of the replay until the clock says so. They take up to half a second, so it is done as soon as the ride is known and a little with every picture. Until then the replay follows from behind. */
+  private plan(f: Film, until: number) {
+    const F = this.film_!, sm = f.samples, D = f.road.ds, a = sm[0].s / D, b = (F.far ??= sm.reduce((m, p) => Math.max(m, p.s), 0) / D), late = () => performance.now() > until; while (this.posts.ready(a, b, until)) if (late()) return;
+    F.work ??= directing(f, this.sight!, this.posts.pods(a, b), F.calm); for (;;) { const r = F.work.next(); if (r.done) { F.shots = r.value.shots; F.track = r.value.track; return; } if (late()) return; }
+  }
+  /** Whether the replay knows its cuts. */
+  get planned() { return !!this.film_?.shots; }
   /** After a crash the bike leaves the road, so the tripod may have to move. While the ride is still going on nobody knows where the bike will stop, and its speed gives a guess. */
   private after(f: Film, live: boolean): { from: number; at: P3 }[] {
     const sm = f.samples, i = sm.findIndex((q) => q.pose[15] > 0), s = this.sight!; if (i < 0) return []; const now = this.leg(sm[i].s / f.road.ds); if (!live) return fallen((this.film_!.track ??= new Track(f, s)).moments(sm[i].t, sm[sm.length - 1].t), s, now);

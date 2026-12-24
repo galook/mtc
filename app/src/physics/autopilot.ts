@@ -7,17 +7,26 @@ import { LeanController, leanFor } from './rider';
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 export interface Line { n: number; x: Float64Array; y: Float64Array; hdg: Float64Array; k: Float64Array; off: Float64Array; v: Float64Array; /** Metres along the line to the next sample: more than along the road where the line runs round the outside of a bend, less on the inside */ step: Float64Array; /** grip the rider expects from this surface */ mu: number }
 
-/** Where in the lane the rider aims: wide on the way in, close at the apex, wide on the way out. */
-export function planLine(road: RoadPath, c: Conditions, corner: { start: number; end: number }): Line {
-  const n = road.n, side = c.traffic === 'right' ? -1 : 1;
+interface Way { o: Float64Array; x: Float64Array; y: Float64Array; hdg: Float64Array; k: Float64Array; step: Float64Array; /** The road's height without its bumps */ zs: Float64Array }
+const ways = new WeakMap<RoadPath, Map<string, Way>>();
+/** Where in the lane the rider aims: wide on the way in, close at the apex, wide on the way out. Every start of a ride asks for it several times over, so it is worked out once for each road. */
+function wayAlong(road: RoadPath, traffic: string): Way {
+  let known = ways.get(road); if (!known) ways.set(road, (known = new Map())); const had = known.get(traffic); if (had) return had;
+  const n = road.n, side = traffic === 'right' ? -1 : 1;
   const a = movingAverage(movingAverage(road.k, 7), 5), b = movingAverage(movingAverage(road.k, 26), 16), off = new Float64Array(n);
   for (let i = 0; i < n; i++) { const h = road.hw[i], two = h > 2.3 && !road.oneway, lane = two ? h / 2 : 0, room = Math.min(2, Math.max(0, (two ? h / 2 : h) - 0.75)); off[i] = side * lane + clamp((a[i] - b[i]) * 34, -1, 1) * room * 0.85; }
   // On the tightest hairpins the inside lane is tighter than a bike can comfortably turn, so riders run wide.
   const RMIN = 6.3; for (let i = 0; i < n; i++) { let m = 0; for (let j = Math.max(0, i - 7); j <= Math.min(n - 1, i + 7); j++) if (Math.abs(road.k[j]) > Math.abs(m)) m = road.k[j]; const sg = Math.sign(m), r = 1 / Math.max(1e-4, Math.abs(m)), edge = Math.max(0, road.hw[i] - 0.95); off[i] = clamp(sg * Math.min(sg * off[i], r - RMIN), -edge, edge); }
   const o = smooth(off, 700, 2), x = new Float64Array(n), y = new Float64Array(n);
   for (let i = 0; i < n; i++) { x[i] = road.x[i] - Math.sin(road.hdg[i]) * o[i]; y[i] = road.y[i] + Math.cos(road.hdg[i]) * o[i]; }
-  const g = headingsAndCurvature(x, y), k = movingAverage(movingAverage(g.k, 2), 2), v = new Float64Array(n);
+  const g = headingsAndCurvature(x, y), k = movingAverage(movingAverage(g.k, 2), 2);
   const step = Float64Array.from({ length: n }, (_, i) => (i < n - 1 ? Math.max(0.1, Math.hypot(x[i + 1] - x[i], y[i + 1] - y[i])) : road.ds));
+  const way = { o, x, y, hdg: g.hdg, k, step, zs: smooth(road.z, 200, 2) }; known.set(traffic, way); return way;
+}
+
+/** The line through the lane, and how fast the rider means to go on it. */
+export function planLine(road: RoadPath, c: Conditions, corner: { start: number; end: number }): Line {
+  const n = road.n, { o, x, y, hdg, k, step, zs } = wayAlong(road, c.traffic), v = new Float64Array(n);
   // speed: hold the lean limit through bends, then make the approach and exit physically possible
   // The lean a rider uses is capped by what the surface can hold, with a margin, and by how tight the bend is:
   // at walking pace nobody leans as far as at 50 km/h.
@@ -26,7 +35,7 @@ export function planLine(road: RoadPath, c: Conditions, corner: { start: number;
   const cruise = Math.min(22, Math.max(31 / Math.max(0.1, roughness(c)), c.cornerSpeed / 3.6));
   for (let i = 0; i < n; i++) v[i] = Math.min(cruise, Math.sqrt(leanAt(k[i]) / Math.max(1e-4, Math.abs(k[i]))));
   // over a crest the tyres go light: slow down so they keep most of their load
-  const zs = smooth(road.z, 200, 2), hop = Math.max(2, Math.round(3 / road.ds)); for (let i = hop; i < n - hop; i++) { const kz = (2 * zs[i] - zs[i - hop] - zs[i + hop]) / (hop * road.ds) ** 2; if (kz > 1e-3) v[i] = Math.min(v[i], Math.max(4, Math.sqrt((0.32 * G) / kz))); }
+  const hop = Math.max(2, Math.round(3 / road.ds)); for (let i = hop; i < n - hop; i++) { const kz = (2 * zs[i] - zs[i - hop] - zs[i + hop]) / (hop * road.ds) ** 2; if (kz > 1e-3) v[i] = Math.min(v[i], Math.max(4, Math.sqrt((0.32 * G) / kz))); }
   // quick left-right changes: leave time to roll the bike over, more of it when the road is slippery
   const w = Math.max(1, Math.round(6 / road.ds)), roll = 0.75 * Math.min(1, mu / 1.1); for (let i = w; i < n - w; i++) { const dk = Math.abs(k[i + w] - k[i - w]); if (dk > 1e-4) v[i] = Math.max(3.6, Math.min(v[i], Math.cbrt((roll * G * 2 * w * road.ds) / dk))); else v[i] = Math.max(3.6, v[i]); }
   if (c.cornerSpeed > 0) for (let i = Math.max(0, corner.start - 3); i <= Math.min(n - 1, corner.end); i++) v[i] = c.cornerSpeed / 3.6;
@@ -34,7 +43,7 @@ export function planLine(road: RoadPath, c: Conditions, corner: { start: number;
   const acc = 2.6; for (let i = n - 2; i >= 0; i--) { const A = 0.6 * mu * G, lat = Math.min(A * 0.95, v[i + 1] ** 2 * Math.abs(k[i + 1])), up = (road.z[i + 1] - road.z[i]) / road.ds, dec = Math.max(0.25, Math.min(3.6 + Math.min(0, up) * G * 0.85, Math.sqrt(A * A - lat * lat) + Math.min(0, up) * G)); v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * dec * road.ds)); }
   for (let i = 1; i < n; i++) { const A = 0.62 * mu * G, lat = Math.min(A, v[i - 1] ** 2 * Math.abs(k[i])), up = (road.z[i] - road.z[i - 1]) / road.ds, a = Math.max(0.35, Math.min(acc, 0.6 * Math.sqrt(A * A - lat * lat) - Math.max(0, up) * G)); v[i] = Math.min(v[i], Math.sqrt(v[i - 1] ** 2 + 2 * a * road.ds)); }
   if (c.cornerSpeed > 0) for (let i = Math.max(0, corner.start - 3); i <= Math.min(n - 1, corner.end); i++) v[i] = c.cornerSpeed / 3.6;
-  return { n, x, y, hdg: g.hdg, k, off: o, v, step, mu };
+  return { n, x: x.slice(), y: y.slice(), hdg: hdg.slice(), k: k.slice(), off: o.slice(), v, step: step.slice(), mu }; // copies, so that no ride can change the line of the next
 }
 
 /** Follows a line with lean and holds a speed plan. Everything goes through the real controls. */

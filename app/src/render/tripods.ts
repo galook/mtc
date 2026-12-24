@@ -40,7 +40,9 @@ function opens(s: Sight, r: RoadPath, p: P3, i: number): boolean {
  * or third place only where one cannot see it all. With `plain`, `start` to `end` is just a piece
  * of road to be covered, and gets a quicker search.
  */
-export function tripods(r: RoadPath, start: number, end: number, s: Sight, plain = false): Coverage {
+export function tripods(...a: Parameters<typeof searching>): Coverage { const g = searching(...a); for (;;) { const f = g.next(); if (f.done) return f.value; } }
+/** The same a little at a time. */
+function* searching(r: RoadPath, start: number, end: number, s: Sight, plain = false): Generator<void, Coverage> {
   const D = r.ds, i0 = Math.max(1, Math.round(start - (plain ? 0 : BEFORE / D))), i1 = Math.min(r.n - 2, Math.round(end + (plain ? 0 : AFTER / D))), step = Math.max(1, Math.round(5 / D)), road: { i: number; w: number }[] = [];
   for (let i = i0; i <= i1; i += step) road.push({ i, w: i > start - 10 / D && i < end + 10 / D ? 3 : i < start - 60 / D ? 0.5 : 1 });
   const see = (p: P3, i: number, tall: number[]) => { let v = 0; for (const h of tall) v += s.clear(p, [r.x[i], r.y[i], r.z[i] + h]); return v / tall.length; }, far = (p: P3, i: number) => Math.hypot(r.x[i] - p[0], r.y[i] - p[1], r.z[i] + 1 - p[2]);
@@ -51,10 +53,10 @@ export function tripods(r: RoadPath, start: number, end: number, s: Sight, plain
   }
   // a quick look at every spot first, then a careful one at the most promising
   const rate = (p: Spot, every: number, tall: number[]) => { p.row = []; let a = 0, w = 0; road.forEach((q, j) => { if (j % every) return; const v = worth(see(p.at, q.i, tall), far(p.at, q.i)); p.row[j] = v; a += v * q.w; w += q.w; }); p.sum = a / w - p.low; };
-  for (const p of spots) rate(p, 4, [1]); const keep = new Set([...spots].sort((a, b) => b.sum - a.sum).slice(0, plain ? 14 : 36)); road.forEach((_, j) => { if (j % 4 === 0) [...spots].sort((a, b) => b.row[j] - a.row[j] || b.sum - a.sum).slice(0, 2).forEach((p) => keep.add(p)); });
+  for (const p of spots) { rate(p, 4, [1]); yield; } const keep = new Set([...spots].sort((a, b) => b.sum - a.sum).slice(0, plain ? 14 : 36)); road.forEach((_, j) => { if (j % 4 === 0) [...spots].sort((a, b) => b.row[j] - a.row[j] || b.sum - a.sum).slice(0, 2).forEach((p) => keep.add(p)); });
   // walls or trees everywhere: look down from where a street lamp would hang
   for (const f of [0, 0.5, 1]) for (const sd of [1, -1]) { const k = cl(Math.round(start + (end - start) * f), 1, r.n - 2), d = sd * (r.hw[k] - 0.4); keep.add({ at: [r.x[k] - Math.sin(r.hdg[k]) * d, r.y[k] + Math.cos(r.hdg[k]) * d, r.z[k] + 5.2], low: 0.2, row: [], sum: 0 }); }
-  spots = [...keep]; for (const p of spots) rate(p, 1, BODY); spots.sort((a, b) => b.sum - a.sum);
+  spots = [...keep]; for (const p of spots) { rate(p, 1, BODY); yield; } spots.sort((a, b) => b.sum - a.sum);
 
   const best = choose(spots, road.map((q) => q.w), 0.055 * total, total * 0.5);
   const legs: Leg[] = []; best.way.forEach((k, j) => { const i = road[j].i, l = legs.at(-1), at = best.use[k].at; if (l && (l.at === at || !opens(s, r, at, i))) l.to = i + step; else legs.push({ from: i, to: i + step, at }); }); legs[0].from = -1; legs[legs.length - 1].to = r.n + 1;
@@ -70,7 +72,10 @@ export class Posts {
     this.parts = [...before, { from: start, to: end, plain: false, got: null }, ...after]; const m = this.parts[before.length]; this.ends = this.parts.map((p, i) => (p === m ? (after.length ? b : r.n + 1) : i === before.length - 1 ? a : i === this.parts.length - 1 ? r.n + 1 : p.to)); this.main = before.length;
   }
   private ends: number[]; private main: number;
-  private part(k: number): Coverage { const p = this.parts[k]; return (p.got ??= tripods(this.r, p.from, p.to, this.s, p.plain)); }
+  private work: { k: number; go: Generator<void, Coverage> } | null = null;
+  /** Works on one piece until it is done or the clock says `until`. */
+  private get(k: number, until: number) { const p = this.parts[k]; if (p.got) return; if (this.work?.k !== k) this.work = { k, go: searching(this.r, p.from, p.to, this.s, p.plain) }; do { const f = this.work.go.next(); if (f.done) { p.got = f.value; this.work = null; return; } } while (performance.now() < until); }
+  private part(k: number): Coverage { this.get(k, Infinity); return this.parts[k].got!; }
   private index(i: number) { const k = this.ends.findIndex((e) => i < e); return k < 0 ? this.parts.length - 1 : k; }
   private seams = new Map<number, number>();
   /** Where to change from piece `k` to the next: near their border, once the next place has a view, and as long as the last one still has. */
@@ -79,8 +84,8 @@ export class Posts {
     const see = (p: P3, i: number) => { let v = 0; for (const h of BODY) v += this.s.clear(p, [r.x[i], r.y[i], r.z[i] + h]) / BODY.length; return worth(v, Math.hypot(r.x[i] - p[0], r.y[i] - p[1])); }, a = cuts.map((i) => see(A, i)), b = cuts.map((i) => see(B, i)); let best = e, bs = -1e9;
     for (let c = 0; c < cuts.length; c++) { let v = opens(this.s, r, B, cuts[c]) ? 0 : -50; for (let j = 0; j < cuts.length; j++) v += j < c ? a[j] : b[j]; if (v > bs) { bs = v; best = cuts[c]; } } this.seams.set(k, best); return best;
   }
-  /** Prepare one more piece between two road samples. False once there is nothing left to do. */
-  ready(a: number, b: number): boolean { if (!this.parts[this.main].got) { this.part(this.main); return true; } for (let k = this.index(a); k <= this.index(b); k++) if (!this.parts[k].got) { this.part(k); return true; } return false; }
+  /** Prepare one more piece between two road samples, or as much of it as gets done until then. False once there is nothing left to do. */
+  ready(a: number, b: number, until = Infinity): boolean { if (!this.parts[this.main].got) { this.get(this.main, until); return true; } for (let k = this.index(a); k <= this.index(b); k++) if (!this.parts[k].got) { this.get(k, until); return true; } return false; }
   /** Where to stand while the bike is at road sample `i`. */
   at(i: number): P3 {
     let k = this.index(i); const near = 55 / this.r.ds; if (k > 0 && i - this.ends[k - 1] < near && i < this.seam(k - 1)) k--; else if (k < this.parts.length - 1 && this.ends[k] - i <= near && i >= this.seam(k)) k++;

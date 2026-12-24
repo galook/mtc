@@ -89,7 +89,10 @@ const TASTE: Record<'approach' | 'turnIn' | 'apex' | 'exit' | 'after', Partial<R
 const SHORT = 1.3, LONG = 3.6, OK = 0.6;
 
 /** Plans the whole film. `pods` are good places by the road, `calm` is for people who asked for less movement: few cuts, and cameras that stand still. */
-export function direct(ride: Ride, s: Sight, pods: P3[], calm = false): { shots: Shot[]; track: Track } {
+export function direct(ride: Ride, s: Sight, pods: P3[], calm = false): Plan { const g = directing(ride, s, pods, calm); for (;;) { const r = g.next(); if (r.done) return r.value; } }
+export interface Plan { shots: Shot[]; track: Track }
+/** The same a little at a time, because it takes up to half a second. */
+export function* directing(ride: Ride, s: Sight, pods: P3[], calm = false): Generator<void, Plan> {
   const T = new Track(ride, s), sm = ride.samples, { start, end, left } = ride.corner, ds = ride.road.ds, fell = ride.crashAt > 0 && sm.some((q) => q.pose[15] > 0), stop = fell ? ride.crashAt : T.end, when = (i: number) => sm.find((q) => q.s >= i * ds)?.t ?? T.end, shots: Shot[] = [];
   /** One bend of the ride: head turns in at t1, is in it by t2, stands the bike up at t3 and is through at t4. */
   interface Bend { t1: number; t2: number; t3: number; t4: number; inner: number; mid: number }
@@ -105,15 +108,15 @@ export function direct(ride: Ride, s: Sight, pods: P3[], calm = false): { shots:
   for (const b of bends) { const q = T.on(b.mid), mid = cl(Math.round(sm[Math.round(q.k)].s / ds), 0, r.n - 1); for (const [f, l, up] of [[-24, -9, 13], [20, -9, 13], [0, 20, 16], [0, -14, 18]]) high(mid, f, l * b.inner, up); }
   if (!calm) pick.push({ kind: 'behind' }, ...(['low', 'front', 'wheel', 'beside'] as Kind[]).flatMap((kind) => [1, -1].map((side) => ({ kind, side }))), { kind: 'above' }, { kind: 'helmet' }); else pick.push({ kind: 'above', at: [T.on(at(near)?.t2 ?? near).h, 0, 0] });
   /** How long from `t` a choice stays clear, up to `max` seconds. The very first picture has to be good. */
-  const holds = (q: Omit<Shot, 'from' | 'to'>, t: number, max: number) => { const c = { ...q, from: t, to: t + max }; if (T.seen(c, t) < 0.75) return 0; let bad = 0; for (let u = 0.1; u <= max + 1e-6; u += 0.1) { bad = T.seen(c, Math.min(T.end, t + u)) < OK ? bad + 0.1 : 0; if (bad > 0.15) return u - bad; } return max; };
+  const holds = function* (q: Omit<Shot, 'from' | 'to'>, t: number, max: number): Generator<void, number> { const c = { ...q, from: t, to: t + max }; if (T.seen(c, t) < 0.75) return 0; let bad = 0; for (let u = 0.1; u <= max + 1e-6; u += 0.1) { yield; bad = T.seen(c, Math.min(T.end, t + u)) < OK ? bad + 0.1 : 0; if (bad > 0.15) return u - bad; } return max; };
   const angle = (q: Omit<Shot, 'from' | 'to'>, t: number): [number, number] => { const o = T.on(t); if (q.kind === 'helmet') return [o.h, 0.5]; const f = T.frame({ ...q, from: t, to: t }, t); return f ? [Math.atan2(o.y - f.eye[1], o.x - f.eye[0]), Math.hypot(o.x - f.eye[0], o.y - f.eye[1]) * Math.tan(f.fov / 2 / DEG)] : [0, 0]; };
-  const film = (from: number, to: number) => {
+  const film = function* (from: number, to: number): Generator<void> {
     let t = from; while (t < to - 0.05) {
       // cut where something new begins, and never leave a scrap at the end
       const next = [...bends.flatMap((b) => [b.t1, b.t2, b.t3]), to].filter((b) => b > t + SHORT && b <= to).sort((a, b) => a - b)[0] ?? to, most_ = calm ? 7 : long, span = next - t, parts = Math.max(1, Math.ceil(span / most_)); let len = calm ? Math.min(to - t, most_) : span / parts; if (to - t - len < SHORT) len = to - t;
       const b = beat(t + Math.min(0.5, len / 2)), inner = inside(t + 0.5), here = T.on(t), last = shots.at(-1); let best: { q: (typeof pick)[number]; hold: number } | null = null, bs = -1e9;
       for (const q of pick) {
-        const taste = (TASTE[b][q.kind] ?? 0) + (q.side ? (q.side === (q.kind === 'front' ? -inner : inner) ? 0.03 : 0) : 0); if (!TASTE[b][q.kind] && !calm) continue; if ((q.kind === 'tripod' || q.kind === 'crane') && Math.hypot(q.at![0] - here.x, q.at![1] - here.y) > 150) continue; const hold = holds(q, t, len); if (hold < Math.min(len, 0.9)) continue;
+        const taste = (TASTE[b][q.kind] ?? 0) + (q.side ? (q.side === (q.kind === 'front' ? -inner : inner) ? 0.03 : 0) : 0); if (!TASTE[b][q.kind] && !calm) continue; if ((q.kind === 'tripod' || q.kind === 'crane') && Math.hypot(q.at![0] - here.x, q.at![1] - here.y) > 150) continue; const hold = yield* holds(q, t, len); if (hold < Math.min(len, 0.9)) continue;
         let w = taste * (0.35 + 0.65 * Math.min(1, hold / Math.min(len, calm ? 4 : 2.4))); shots.slice(-4).reverse().forEach((p, k) => { if (p.kind === q.kind) w -= [0.6, 0.3, 0.18, 0.1][k] * (q.kind === 'tripod' && p.at !== q.at ? 0.55 : 1) * (calm ? 0.2 : 1); });
         if (last) { const [a0, z0] = angle(last, t), [a1, z1] = angle(q, t), turn = Math.abs(Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0))); if (turn < 0.5 && Math.max(z0, z1) < 1.7 * Math.min(z0, z1)) w -= 0.35; } // too alike: it would look like a jump
         if (q.kind === 'tripod' || q.kind === 'crane') { const f = T.frame({ ...q, from: t, to: t }, t + hold / 2)!, d = Math.hypot(f.eye[0] - f.at[0], f.eye[1] - f.at[1], f.eye[2] - f.at[2]); w -= cl((d - 45) / 90, 0, 0.5) + (d < 6 ? 0.25 : 0); }
@@ -123,13 +126,13 @@ export function direct(ride: Ride, s: Sight, pods: P3[], calm = false): { shots:
       const use = best ?? { q: { kind: 'low' as Kind, side: inner }, hold: 1 }, till = to - (t + use.hold) < 0.5 && use.hold >= len - 0.05 ? to : Math.min(to, t + use.hold); shots.push({ ...use.q, from: t, to: till }); t = till;
     }
   };
-  if (!fell) film(0, T.end); else {
+  if (!fell) yield* film(0, T.end); else {
     // the fall itself begins a moment early, and has the bike and the rider in it until they lie still
-    const lead = Math.max(0, stop - 1.1), legs = fallen(T.moments(lead, T.end), s), from = lead > SHORT ? lead : 0; if (from) film(0, from);
+    const lead = Math.max(0, stop - 1.1), legs = fallen(T.moments(lead, T.end), s), from = lead > SHORT ? lead : 0; yield; if (from) yield* film(0, from);
     legs.forEach((l, i) => shots.push({ kind: 'fallen', at: l.at, from: i ? l.from : from, to: legs[i + 1]?.from ?? T.end }));
     // end on a slow turn around the wreck, if there is a side from which it can be seen all the way
     const last = shots[shots.length - 1], still = sm.find((q, i) => q.t > stop + 0.8 && i + 20 < sm.length && Math.hypot(sm[i + 20].pose[0] - q.pose[0], sm[i + 20].pose[1] - q.pose[1]) < 0.25)?.t ?? T.end, turn = Math.max(stop + 1.6, still + 0.3, last.from + SHORT);
-    if (!calm && T.end - turn > 1.4) { const m = T.marks(T.end)[0], a0 = Math.atan2(last.at![1] - m[1], last.at![0] - m[0]); let bs = 0.8, best: Shot | null = null; for (let k = 0; k < 16; k++) { const q: Shot = { kind: 'circle', at: [m[0], m[1], m[2] + 0.1], side: (k * Math.PI) / 8, from: turn, to: T.end }; let low = 1; for (let t = turn; t <= T.end; t += 0.2) low = Math.min(low, T.seen(q, t)); const d = Math.abs(Math.atan2(Math.sin(q.side! - a0), Math.cos(q.side! - a0))); low -= d < 0.6 ? 0.15 : 0; if (low > bs) { bs = low; best = q; } } if (best) { last.to = turn; shots.push(best); } }
+    if (!calm && T.end - turn > 1.4) { const m = T.marks(T.end)[0], a0 = Math.atan2(last.at![1] - m[1], last.at![0] - m[0]); let bs = 0.8, best: Shot | null = null; for (let k = 0; k < 16; k++) { const q: Shot = { kind: 'circle', at: [m[0], m[1], m[2] + 0.1], side: (k * Math.PI) / 8, from: turn, to: T.end }; let low = 1; for (let t = turn; t <= T.end; t += 0.2) low = Math.min(low, T.seen(q, t)); yield; const d = Math.abs(Math.atan2(Math.sin(q.side! - a0), Math.cos(q.side! - a0))); low -= d < 0.6 ? 0.15 : 0; if (low > bs) { bs = low; best = q; } } if (best) { last.to = turn; shots.push(best); } }
   }
   return { shots, track: T };
 }

@@ -57,6 +57,8 @@ export class Coach {
     const known = this.last === this.key, z = this.cues.zones[0]; this.last = this.key; this.keys.replaceChildren(...KEYS[mode].flatMap(([ks, t]) => [h('dt', {}, ...ks.map((q) => h('kbd', {}, q))), h('dd', {}, t)]));
     this.plan.textContent = z && this.w.cues ? `First: brake in ${Math.round((z.from - S.startIndex) * S.road.ds)} m, down to ${Math.round(z.v * 3.6)} km/h.` : ''; const thumbs = document.documentElement.classList.contains('touches'); /* riding by touch waits for the first thumb by itself */ this.phase = thumbs ? 'ride' : known ? 'count' : 'card'; this.left = known ? 0.7 : 0; this.card.hidden = thumbs; this.apply(); this.paint();
   }
+  /** Before the first ride in a place, while the loading card is still up: the ghost and the marks on the road are there to be drawn once, so that they do not hold up the first ride by hand. */
+  async ready(S: Simulation) { try { await this.ghost.load(applyConditions(S.c)); } catch { /* tried again when it is needed */ } if (this.marks.group.children.length) return; const G = this.view.ground, line = ownPlan(S); this.marks.set(line, new Cues(line, S.startIndex, S.road.ds).zones, S.road, S.startIndex, S.line.n, (x, y) => G.height(x, y), S.c.traffic); }
   /** The player is ready. */
   go() { if (this.phase !== 'card') return; this.phase = 'count'; this.left = 2.1; this.paint(); }
   private paint() { this.card.classList.toggle('counting', this.phase === 'count'); put(this.count, this.phase === 'count' ? String(Math.max(1, Math.ceil(this.left / 0.7))) : ''); }
