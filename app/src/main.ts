@@ -18,7 +18,7 @@ import { canDraw, lighten, noGraphics, revive } from './app/support';
 import { OURS, told } from './app/told';
 import { Touch } from './app/touch';
 import { once } from './net';
-import { STEPS } from './progress';
+import { STEPS, type Tell } from './progress';
 import { MATERIALS, defaults, type Conditions } from './physics/conditions';
 import { Sound } from './audio/sound';
 import { files } from './render/assets';
@@ -103,17 +103,17 @@ async function open(la: number, lo: number, hint?: Hint, linked?: Linked) {
     bend = { lat: la, lon: lo, hint };
     share.close();
     if (linked) await restore(linked); wanted();
-    credit.textContent = p.credit.join(' · '); build(); tell('road'); await begin(); wanted(); tell('ride'); await shown(); await warm(() => tell('picture')); wanted(); tell('sharp'); building.learn(); canvas.focus();
+    credit.textContent = p.credit.join(' · '); build(); tell('road'); await begin(); wanted(); tell('ride'); await shown(); await warm(tell); wanted(); tell('sharp'); building.learn(); canvas.focus();
     recent.add(p, la, lo, hint);
   } catch (e) { place = null; if (leaving) playing = live = false; else { console.error(e); picker.open(); picker.say(told(e), true); ride.hidden = true; if (!linked) home(); } }
   busy = false; if (!leaving) building.el.hidden = true; leaving = false; const other = instead; instead = null; if (other) other(); else address();
 }
 
 /** Behind the loading card: draws everything once from the saddle, where the mirrors and the dash are seen as well, and then finds out how sharp a picture this graphics card can take. */
-async function warm(seen: () => void) {
-  if (!cams) return; const v = cams.mode, at = T; cams.mode = 'rider'; seek(at); await coach.ready(sim!); show(0); await view.warm(); cams.mode = v; seek(at);
+async function warm(tell: Tell) {
+  if (!cams) return; const v = cams.mode, at = T; cams.mode = 'rider'; seek(at); await coach.ready(sim!); show(0); await view.warm((n, of) => tell('shaders', n, of)); cams.mode = v; seek(at);
   if (v === 'replay') for (let i = 0; i < 100 && !cams.planned; i++) show(0);
-  seen(); await shown();
+  tell('shaders'); await shown();
   for (let i = 0; i < 2; i++) { const ms = await pace(), again = ms > 0 && sharp.measured(ms, performance.now()); fit(); /* also fits the shadows to this view */ if (!again) break; }
   seek(at);
 }

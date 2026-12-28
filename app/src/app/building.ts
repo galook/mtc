@@ -11,8 +11,8 @@ const ACROSS = 150;
 /** How long each step took here before: for the first bend after opening the page, when shaders are built and programs started, and for the others. */
 const FIRST = 'turn-sim.pace.first', NEXT = 'turn-sim.pace.next';
 const kept = (key: string): Pace => { try { return readPace(localStorage.getItem(key)); } catch { return {}; /* private window */ } };
-/** The first picture of a page takes about four times as long as that of a later bend, because all its shaders are built then. */
-const later = (): Pace => { const first = kept(FIRST); return { ...first, picture: (first.picture ?? STEPS.picture.each) / 4, ...kept(NEXT) }; };
+/** A later bend finds nearly all its shaders built. */
+const later = (): Pace => { const first = kept(FIRST); return { ...first, shaders: (first.shaders ?? STEPS.shaders.each) / 2, ...kept(NEXT) }; };
 /**
  * The screen shown while a bend is built: its name, its numbers and its road, which fills up as time passes. Half a road
  * means half of the wait, as well as `src/progress.ts` can tell.

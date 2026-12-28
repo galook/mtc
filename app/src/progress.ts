@@ -1,7 +1,7 @@
 /** How far along a bend is while it is built. No page and no graphics in here, so it runs in tests. */
 
-interface Plan { /** What it is called on the screen */ say: string; /** Seconds for each of `size`, until this device has been timed */ each: number; /** How many there are to do, until somebody knows better */ size: number; /** Whether their number means anything to people */ count?: boolean; /** What has to be finished first */ after: Step[] }
-export type Step = 'parts' | 'roads' | 'terrain' | 'fit' | 'photos' | 'width' | 'ground' | 'survey' | 'street' | 'trees' | 'plants' | 'land' | 'road' | 'ride' | 'picture' | 'sharp';
+interface Plan { /** What it is called on the screen */ say: string; /** Seconds for each of `size`, until this device has been timed */ each: number; /** How many there are to do, until somebody knows better */ size: number; /** Whether their number means anything to people */ count?: boolean; /** What is left of the time once it was done on this device, where something of it is kept */ kept?: number; /** What has to be finished first */ after: Step[] }
+export type Step = 'parts' | 'roads' | 'terrain' | 'fit' | 'photos' | 'width' | 'ground' | 'survey' | 'street' | 'trees' | 'plants' | 'land' | 'road' | 'ride' | 'shaders' | 'sharp';
 /** All there is to do before a ride. The app's own files and the map load side by side, the rest goes one after another. */
 export const STEPS: Record<Step, Plan> = {
   parts: { say: 'Loading the bike and the scenery', each: 0.08, size: 30, count: true, after: [] },
@@ -18,8 +18,8 @@ export const STEPS: Record<Step, Plan> = {
   land: { say: 'Building the terrain', each: 0.47, size: 1, after: ['plants'] },
   road: { say: 'Laying the road', each: 0.23, size: 1, after: ['land'] },
   ride: { say: 'Working out the ride', each: 0.5, size: 1, after: ['road'] },
-  picture: { say: 'Drawing everything once', each: 1, size: 1, after: ['ride'] },
-  sharp: { say: 'Choosing how sharp to draw', each: 0.18, size: 1, after: ['picture'] },
+  /** Counted in shaders. That many are built for the first bend, and the system keeps them */ shaders: { say: 'Preparing the picture', each: 0.03, size: 160, count: true, kept: 0.2, after: ['ride'] },
+  sharp: { say: 'Choosing how sharp to draw', each: 0.18, size: 1, after: ['shaders'] },
 };
 const ALL = Object.keys(STEPS) as Step[], LAST: Step = 'sharp';
 /** Says how much of a step is done, for example 14 of 212, starting with what is there already. Without numbers: all of it. A step begins by itself once the ones before it are finished. */
@@ -52,8 +52,8 @@ export class Progress {
   private slowest(): Step { let k = LAST; for (;;) { const open = STEPS[k].after.filter((a) => !this.s[a].over); if (!open.length) return k; k = open.reduce((a, b) => (this.left(b) > this.left(a) ? b : a)); } }
   /** What to say is being done, and how many pieces of it. It stays with a step until that is finished, so that two going on side by side do not flicker. */
   doing(): { say: string; count: string } { if (this.s[this.now].over) this.now = this.slowest(); const q = this.s[this.now], p = STEPS[this.now]; return { say: p.say, count: p.count && q.heard ? `${Math.floor(q.done)} of ${q.size}` : '' }; }
-  /** The pace to expect next time: halfway between the one kept so far and what it was now. Steps that were partly done before anybody waited teach nothing. */
-  learned(before: Pace = {}): Pace { const out: Pace = { ...before }; for (const k of ALL) { const q = this.s[k]; if (!q.over || q.had || !(q.took >= 0)) continue; const v = q.took / q.size, was = before[k]; out[k] = Number((was === undefined ? v : (was + v) / 2).toPrecision(3)); } return out; }
+  /** The pace to expect next time: halfway between the one kept so far and what it was now. Steps that were partly done before anybody waited teach nothing, and neither does work that is usually kept but had to be done again, as after a new version. */
+  learned(before: Pace = {}): Pace { const out: Pace = { ...before }; for (const k of ALL) { const q = this.s[k]; if (!q.over || q.had || !(q.took >= 0)) continue; const v = q.took / q.size, was = before[k], { kept } = STEPS[k]; if (kept && was !== undefined && v * kept > was) continue; out[k] = Number((was === undefined ? v * (kept ?? 1) : (was + v) / 2).toPrecision(3)); } return out; }
 }
 /** Reads a kept pace. Anything that makes no sense is left out. */
 export function readPace(kept: string | null): Pace { const out: Pace = {}; try { const o = JSON.parse(kept ?? '{}'); for (const k of ALL) if (typeof o?.[k] === 'number' && o[k] >= 0 && o[k] < 60) out[k] = o[k]; } catch { /* starts afresh */ } return out; }
