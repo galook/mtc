@@ -1,5 +1,7 @@
+import { shown } from '../app/dom';
 import { passNear } from '../app/places';
 import type { Material } from '../physics/conditions';
+import { tally, type Tell } from '../progress';
 import { Dem, Frame, inArea, loadOsm, ortho, pickImagery, type Osm, type Ortho } from './geo';
 import { buildPath, designBank, findCorner, headingsAndCurvature, level, movingAverage, nearest, smooth, type RoadPath } from './road';
 import { driveSide } from './sides';
@@ -54,8 +56,8 @@ function measureEdges(road: RoadPath, o: Ortho, dem: Dem, fine: boolean): number
 }
 
 /** Terrain near the road and further out, each from the finest survey there is. */
-async function terrain(f: Frame): Promise<Dem> {
-  const dem = new Dem(f), mid = async () => { let lost = 0; for (const z of [14, 13, 12]) { const r = await dem.load(z, MID + 200); lost += r.lost; if (r.share > 0.5 || r.lost) break; } return lost; }; const [near, around] = await Promise.all([dem.load(16, NEAR + 60), mid(), dem.load(11, FAR + 800)]);
+async function terrain(f: Frame, tell: Tell): Promise<Dem> {
+  const dem = new Dem(f), count = tally((n, of) => tell('terrain', n, of)), mid = async () => { let lost = 0; for (const z of [14, 13, 12]) { const r = await dem.load(z, MID + 200, count()); lost += r.lost; if (r.share > 0.5 || r.lost) break; } return lost; }; const [near, around] = await Promise.all([dem.load(16, NEAR + 60, count()), mid(), dem.load(11, FAR + 800, count())]); tell('terrain');
   // Without it the road would come out level, or with slopes read from points some 25 m apart, and nobody could tell.
   if ((near.lost || around) && dem.finest(0, 0) < 12) throw new Error('The map did not load here. Try again in a moment.'); dem.base = dem.height(0, 0); return dem;
 }
@@ -70,18 +72,18 @@ async function findTurn(f: Frame, hint: Hint | undefined, side: 'left' | 'right'
 }
 
 /** `hint` holds the headings of a turn picked on the map, to tell apart several turns at one junction. */
-export async function loadPlace(lat: number, lon: number, say: (t: string, f: number) => void, hint?: Hint): Promise<Place> {
-  const f = new Frame(lat, lon), traffic = driveSide(lat, lon); say('Reading the roads', 0.04);
-  const ground = terrain(f), src = pickImagery(f); ground.catch(() => {}); const { turn, osm, coarse } = await findTurn(f, hint, traffic), drive = osm.ways.filter(rideable), best = turn.way;
+export async function loadPlace(lat: number, lon: number, tell: Tell, hint?: Hint): Promise<Place> {
+  const f = new Frame(lat, lon), traffic = driveSide(lat, lon);
+  const ground = terrain(f, tell), src = pickImagery(f); ground.catch(() => {}); const { turn, osm, coarse } = await findTurn(f, hint, traffic), drive = osm.ways.filter(rideable), best = turn.way;
   const [width, widthKnown] = roadWidth(best.tags), half = width / 2, [surface, surfaceKnown] = surfaceOf(best.tags);
-  say('Loading terrain', 0.16); const dem = await ground, lidar = dem.bestRes < 1.3, soft = dem.bestRes < 1.3 ? 4000 : dem.bestRes < 6 ? 60000 : 2.5e6; say('Fitting the road to the terrain', 0.3);
+  tell('roads'); const dem = await ground, lidar = dem.bestRes < 1.3, soft = dem.bestRes < 1.3 ? 4000 : dem.bestRes < 6 ? 60000 : 2.5e6;
   const cl = roadLine(turn, NEAR - 12); let { x, y } = cl, bankM: Float64Array | null = null, quality = 0, shift = 0;
   if (lidar && turn.kind === 'bend') { const s = snapToRoadBed(x, y, half, dem); quality = s.quality; shift = s.shift; if (quality > 0.55) { x = s.x; y = s.y; bankM = s.bank; } }
   const decks = cl.pts.filter((_, i) => cl.br[i] && (cl.br[i + 1] || cl.br[i - 1])), onDeck = (a: number, b: number) => { for (let i = 0; i < cl.pts.length - 1; i++) { if (!cl.br[i] || !cl.br[i + 1]) continue; const [px, py] = cl.pts[i], ex = cl.pts[i + 1][0] - px, ey = cl.pts[i + 1][1] - py, t = Math.max(0, Math.min(1, ((a - px) * ex + (b - py) * ey) / (ex * ex + ey * ey || 1))); if (Math.hypot(a - px - ex * t, b - py - ey * t) < 4) return true; } return false; };
   const road = buildPath(x, y, half, dem.height, 1, 12, decks.length ? onDeck : undefined, RMIN, soft);
   if (bankM && Math.abs(bankM.length - road.n) < 40) { const m = movingAverage(movingAverage(bankM, 6), 5), top = Float64Array.from({ length: road.n }, (_, i) => Math.max(-0.14, Math.min(0.14, m[Math.min(m.length - 1, Math.round((i * (m.length - 1)) / (road.n - 1)))]))); const d = designBank(road.k); for (let i = 0; i < road.n; i++) top[i] += (d[i] - top[i]) * road.span![i]; road.bank.set(level(movingAverage(movingAverage(top, 3), 3), 1, TWIST)); } else bankM = null;
-  say('Loading aerial photos', 0.42); const im = await src; let done = 0; const tick = () => say('Loading aerial photos', 0.42 + 0.14 * ++done);
-  const [near, mid, far] = await Promise.all([ortho(f, im.id, im.max, NEAR, 0.2).then((o) => (tick(), o)), ortho(f, im.id, im.max, MID, 1.3).then((o) => (tick(), o)), ortho(f, im.id, im.max, FAR, 9, 3072).then((o) => (tick(), o))]);
+  tell('fit'); const im = await src, count = tally((n, of) => tell('photos', n, of));
+  const [near, mid, far] = await Promise.all([ortho(f, im.id, im.max, NEAR, 0.2, undefined, count()), ortho(f, im.id, im.max, MID, 1.3, undefined, count()), ortho(f, im.id, im.max, FAR, 9, 3072, count())]); tell('photos'); await shown();
   // at a junction the photo shows asphalt in every direction, so the width there comes from the kind of road
   let seen = 0; if (im.max > 16 && turn.kind === 'bend') { const was = { x: road.x.slice(), y: road.y.slice(), z: road.z.slice(), hdg: road.hdg, k: road.k, half: road.half, hw: road.hw.slice() }; seen = measureEdges(road, near, dem, lidar); let m = 0; for (let i = 5; i < road.n - 5; i++) m = Math.max(m, Math.abs(road.k[i])); let w = 0; for (const v of was.k) w = Math.max(w, Math.abs(v)); if (m > Math.max(1 / (RMIN * 0.85), w * 1.5)) { Object.assign(road, was); seen = 0; } }
   if (!seen) widen(road);
@@ -99,6 +101,7 @@ export async function loadPlace(lat: number, lon: number, say: (t: string, f: nu
   }
   const alt = dem.base + dem.height(road.x[c.apex], road.y[c.apex]), i0 = Math.max(0, c.start - 10), i1 = Math.min(road.n - 1, c.end + 10), grade = (road.z[i1] - road.z[i0]) / (i1 - i0), bankPk = Math.max(...Array.from(road.bank.slice(c.start, c.end + 1), Math.abs));
   const [na, nb] = turn.names, name = turn.kind === 'roundabout' && !best.tags.name ? 'Roundabout' : turn.kind === 'corner' && na && nb && na !== nb ? `${na} into ${nb}` : best.tags.name ? best.tags.name + (best.tags.ref ? ` (${best.tags.ref})` : '') : (lat && passNear(lat, lon)) || (best.tags.ref ? `Road ${best.tags.ref}` : 'Unnamed road');
+  tell('width');
   return { name, frame: f, dem, osm, road, cornerAt: c.apex, surface, surfaceKnown, side, cls: best.tags.highway, kind: turn.kind, near, mid, far, lidar: !!bankM, altitude: alt, traffic,
     credit: [`Roads © OpenStreetMap contributors (ODbL)${coarse ? ', © OpenMapTiles, OpenFreeMap' : ''}`, 'Terrain: Mapterhorn and its national sources', `Aerial photo: ${im.credit}`],
     facts: [

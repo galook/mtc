@@ -1,6 +1,6 @@
 import '@fontsource/barlow/latin-400.css'; import '@fontsource/barlow/latin-ext-400.css'; import '@fontsource/barlow/latin-500.css'; import '@fontsource/barlow/latin-ext-500.css'; import '@fontsource/barlow-semi-condensed/latin-500.css'; import '@fontsource/barlow-semi-condensed/latin-ext-500.css'; import './style.css';
 import * as THREE from 'three/webgpu';
-import { h, icon, segmented } from './app/dom';
+import { h, icon, segmented, shown } from './app/dom';
 import { Coach } from './app/coach';
 import { digit, Keys } from './app/keys';
 import { menu, RideScreen } from './app/layout';
@@ -17,8 +17,10 @@ import { canDraw, lighten, noGraphics, revive } from './app/support';
 import { OURS, told } from './app/told';
 import { Touch } from './app/touch';
 import { once } from './net';
+import { STEPS } from './progress';
 import { MATERIALS, defaults, type Conditions } from './physics/conditions';
 import { Sound } from './audio/sound';
+import { files } from './render/assets';
 import { Cameras, type CamMode, type Fall } from './render/cameras';
 import { Dash } from './render/dash';
 import { Effects } from './render/effects';
@@ -60,19 +62,18 @@ const extras = h('div', { class: 'extras slot' });
 const dock = h('div', { class: 'dock', role: 'group', 'aria-label': 'Ride controls' }, extras, playline, tools);
 /** Room for more under the speed and grip. */
 const cues = h('div', { class: 'cues slot' }); hud.append(cues);
-const loadT = h('p', { 'aria-live': 'polite' }), loadB = h('i'), loading = h('div', { class: 'loading', hidden: true }, h('div', {}, h('div', { class: 'brand' }, h('i', { class: 'post' }), 'Building the bend'), loadT, h('div', { class: 'bar' }, loadB))), credit = h('p', { class: 'credit' });
+const credit = h('p', { class: 'credit' });
 const panel = new Panel(c, (w) => changed(w), { map: () => toMap(), flip: () => { flip = !flip; tele.forget(); build(); begin(); }, paint: (x) => { rig.colour(x); shards.paint.set(x); } }), tele = new Telemetry((t) => { if (live) return; playing = false; seek(t); icons(); }), picker = new Picker((la, lo, hint) => open(la, lo, hint));
 const ride = h('div', { class: 'ride', hidden: true }), card = new ResultCard({ again: () => { begin(); canvas.focus(); }, replay: () => { const v = cams?.mode ?? 'chase'; setCam('replay'); before = v; seek(0); playing = true; icons(); canvas.focus(); } });
 const layout = new RideScreen({ ride, canvas, hud, hint, dock, credit, time, settings: panel.el, data: tele, card, toMap: () => toMap(), hide: () => panels() }), stage = layout.el;
-document.body.append(ride, picker.el, loading);
-const building = new Building(loading, loadT, loadB);
+const building = new Building(); document.body.append(ride, picker.el, building.el);
 
 const coach = new Coach(view, () => { begin(); canvas.focus(); });
 coach.mount(stage, dock);
 
 /** Everything a ride needs besides the map. What did not load is tried again with the next bend, what did is not done twice. */
 const scenery = once(() => view.init()), models = once(() => rig.load(applyConditions(c)));
-const boot = once(async () => { await scenery(); await models(); rig.colour('#a3130f'); shards.paint.set('#a3130f'); view.root.add(rig.group, path.mesh, oldPath.mesh, scars.mesh, shards.mesh); view.scene.add(fx.mesh, rain.mesh); lighten(view); ready = true; view.r.setAnimationLoop(frame); });
+const boot = once(async () => { await Promise.all([scenery(), models()]); rig.colour('#a3130f'); shards.paint.set('#a3130f'); view.root.add(rig.group, path.mesh, oldPath.mesh, scars.mesh, shards.mesh); view.scene.add(fx.mesh, rain.mesh); lighten(view); ready = true; view.r.setAnimationLoop(frame); });
 let dash: Dash | null = null; /** The view to go back to after the replay from the result card */ let before: CamMode | null = null;
 const icons = () => { playB.replaceChildren(icon(playing ? 'pause' : 'play')); playB.setAttribute('aria-label', playing ? 'Pause' : 'Play'); playB.disabled = live; time.disabled = live; }, setCam = (v: CamMode) => { before = null; cam.set(v); lines(v !== 'chase' && v !== 'rider'); if (cams) { cams.mode = v; cams.yaw = 0; cams.cut(); if (playing && !busy && sharp.jump(performance.now())) fit(); } }, panels = () => { ride.classList.toggle('bare'); fit(); };
 const fit = () => { const b = stage.getBoundingClientRect(); if (b.width > 10) view.size(Math.round(b.width), Math.round(b.height), sharp.now); }, sharp = new Sharpness(Math.min(devicePixelRatio, 1.5), () => devicePixelRatio); new ResizeObserver(() => ready && place && fit()).observe(stage);
@@ -85,22 +86,25 @@ async function open(la: number, lo: number, hint?: Hint, linked?: Linked) {
   if (busy) return;
   if (dark) { if (!linked) history.replaceState(null, '', `#${writeBend({ lat: la, lon: lo, hint })}`); location.reload(); return; }
   busy = true; next = linked ? null : writeBend({ lat: la, lon: lo, hint });
-  const say = building.start(la, lo, hint);
+  const tell = building.start(la, lo, hint);
+  // these have been on their way since the page opened, and are there for good once a bend was built
+  files.told = () => { let got = 0; for (const f of files.got.values()) got += f; tell('parts', got, Math.max(files.got.size, STEPS.parts.size)); }; files.told();
   try {
-    const [p] = await Promise.all([loadPlace(la, lo, say, hint), boot()]); place = p; flip = false; c.surface = p.surface; c.traffic = p.traffic; c.patches = []; tele.forget(); ride.hidden = false; picker.close(); fit(); build(); await view.build(p, worldC(), say); cams = new Cameras(view.cam, (x, y) => view.ground.height(x, y)); cams.inside = walls(p); cams.mode = cam.el.querySelector<HTMLElement>('[aria-checked=true]')!.dataset.v as CamMode;
+    const [p] = await Promise.all([loadPlace(la, lo, tell, hint), boot().then(() => tell('parts'))]); place = p; flip = false; c.surface = p.surface; c.traffic = p.traffic; c.patches = []; tele.forget(); ride.hidden = false; picker.close(); fit(); build(); await view.build(p, worldC(), tell); cams = new Cameras(view.cam, (x, y) => view.ground.height(x, y)); cams.inside = walls(p); cams.mode = cam.el.querySelector<HTMLElement>('[aria-checked=true]')!.dataset.v as CamMode;
     bend = { lat: la, lon: lo, hint };
     share.close();
     if (linked) await restore(linked);
-    credit.textContent = p.credit.join(' · '); build(); await begin(); await warm(); canvas.focus();
+    credit.textContent = p.credit.join(' · '); build(); tell('road'); await begin(); tell('ride'); await shown(); await warm(() => tell('picture')); tell('sharp'); building.learn(); canvas.focus();
     recent.add(p, la, lo, hint);
-  } catch (e) { console.error(e); picker.open(); picker.say(told(e), true); ride.hidden = true; place = null; } finally { busy = false; loading.hidden = true; }
+  } catch (e) { console.error(e); picker.open(); picker.say(told(e), true); ride.hidden = true; place = null; } finally { busy = false; building.el.hidden = true; }
   address();
 }
 
 /** Behind the loading card: draws everything once from the saddle, where the mirrors and the dash are seen as well, and then finds out how sharp a picture this graphics card can take. */
-async function warm() {
+async function warm(seen: () => void) {
   if (!cams) return; const v = cams.mode, at = T; cams.mode = 'rider'; seek(at); await coach.ready(sim!); show(0); await view.warm(); cams.mode = v; seek(at);
   if (v === 'replay') for (let i = 0; i < 100 && !cams.planned; i++) show(0);
+  seen(); await shown();
   for (let i = 0; i < 2; i++) { const ms = await pace(), again = ms > 0 && sharp.measured(ms, performance.now()); fit(); /* also fits the shadows to this view */ if (!again) break; }
   seek(at);
 }

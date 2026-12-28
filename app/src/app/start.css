@@ -70,7 +70,9 @@
 /* while a bend is built */
 .loading { position: fixed; inset: 0; display: grid; align-items: center; overflow: hidden; background: var(--page); }
 .loading > div { position: relative; width: min(400px, 38vw); margin-left: clamp(24px, 9vw, 160px); display: grid; gap: 12px; }
-.loading p { color: var(--ink2); min-height: 20px; }
+.doing { display: flex; align-items: baseline; gap: 8px; min-height: 20px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.doing span { color: var(--ink3); white-space: nowrap; }
+.doing b { margin-left: auto; font-weight: 500; color: var(--ink); }
 .about { display: grid; gap: 24px; margin: 20px 0 12px; }
 .about:empty { display: none; }
 .about h1 { font-size: 48px; line-height: 50px; }
@@ -85,7 +87,7 @@
 .loading .shape .done { display: inline; stroke: var(--amber); stroke-width: 1.1; stroke-dasharray: 1; }
 .loading .shape .bike { display: inline; fill: var(--ink); stroke: var(--amber); stroke-width: .9; }
 .bar { height: 4px; border-radius: 2px; background: var(--raise); overflow: hidden; }
-.bar i { display: block; height: 100%; background: var(--amber); transform-origin: 0 0; transform: scaleX(0); transition: transform .4s var(--ease); }
+.bar i { display: block; height: 100%; background: var(--amber); transform-origin: 0 0; transform: scaleX(0); }
 .loading:not(.plain) .bar { display: none; }
 @keyframes arrive { from { opacity: 0; } }
 
