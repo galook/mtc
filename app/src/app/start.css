@@ -3,6 +3,7 @@
 .picker aside { background: var(--deep); display: flex; flex-direction: column; min-height: 0; min-width: 0; container-type: inline-size; }
 .picker header { position: relative; padding: 20px 24px 16px; display: grid; grid-template-columns: 1fr; gap: 16px 24px; align-items: center; }
 .picker header .note { margin-top: -8px; scroll-margin: 16px; }
+.rider { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--ink2); }
 .search { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; background: var(--raise); border-radius: 8px; color: var(--ink3); }
 .search:focus-within { outline: 2px solid var(--amber-ink); }
 .search input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; font: inherit; color: var(--ink); }
@@ -36,7 +37,7 @@
 .bends > :first-child:nth-last-child(odd) .shot { aspect-ratio: 16 / 8; }
 @container (min-width: 540px) {
   .picker header { grid-template-columns: 1fr 260px; }
-  .picker header > .brand { grid-area: 1 / 1; } .picker header > .search { grid-area: 1 / 2; } .picker header > h1, .picker header > .note { grid-column: 1 / -1; } .picker h1 { margin-top: 4px; }
+  .picker header > .brand { grid-area: 1 / 1; } .picker header > .search { grid-area: 1 / 2; } .picker header > h1, .picker header > :is(.note, .rider) { grid-column: 1 / -1; } .picker h1 { margin-top: 4px; }
   .hits { position: absolute; right: 24px; top: 64px; width: 260px; z-index: 3; background: var(--card); box-shadow: 0 12px 32px rgb(0 0 0 / .5); }
   .picker footer { grid-template-columns: 200px 1fr; gap: 20px; align-items: center; }
   .bends { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px 12px; }
@@ -71,6 +72,7 @@
 .loading { position: fixed; inset: 0; display: grid; align-items: center; overflow: hidden; background: var(--page); }
 .loading > div { position: relative; width: min(400px, 38vw); margin-left: clamp(24px, 9vw, 160px); display: grid; gap: 12px; }
 .loading p { color: var(--ink2); min-height: 20px; }
+.stop { justify-self: start; margin-top: 12px; }
 .about { display: grid; gap: 24px; margin: 20px 0 12px; }
 .about:empty { display: none; }
 .about h1 { font-size: 48px; line-height: 50px; }
@@ -103,4 +105,6 @@
 }
 /* iPhones zoom the whole page when a text box with smaller letters gets the focus */
 @media (max-width: 720px), (pointer: coarse) { .search input { font-size: 16px; } }
+/* wide enough for a thumb */
+@media (max-width: 720px), (pointer: coarse) { .stop { height: 44px; } .rider .seg button { height: 40px; } }
 @media (prefers-reduced-motion: reduce) { .card .shape .turn, .loading > .shape { animation: none !important; } }

@@ -13,7 +13,9 @@ It needs an internet connection for the maps, terrain and aerial photos, and a b
 
 A ride covers the whole road that is built, about 850 m. "Just the bend" keeps to the chosen bend; the charts are about that bend either way.
 
-Keys: W throttle, S brake, A and D left and right, or the arrow keys, Space rear brake, Q and E hang off (no help mode), R start again, O settings, I ride data, H hide everything but the picture, 1 to 6 views.
+"Who rides" on the start screen and "Rider" in the dock are the same choice: the computer, or you. It is kept in this browser.
+
+Keys: W throttle, S brake, A and D left and right, or the arrow keys, Space rear brake, Q and E hang off (no help mode), R start again, P or Esc pause, O settings, I ride data, H hide everything but the picture, 1 to 6 views.
 
 They work by their place on the keyboard, so they lie under the same fingers on a Czech or French one. A tap is a little, holding on is more, and of two opposite keys the last one pressed counts.
 
@@ -24,7 +26,7 @@ They work by their place on the keyboard, so they lie under the same fingers on 
 
 On a phone: the left thumb steers, the right thumb pushes up for throttle and down to brake, and a button works the rear brake. Settings has "This device" at the end, with tilt steering and the picture detail. Phones start with the light set of textures; `?detail=full` or `?detail=light` in the address asks for one.
 
-Riding yourself: the ride waits until you press a riding key. Then a card says when to brake and to what speed, a board and a red band on the road mark the place, and a see-through rider shows the computer's ride or your own best. "Guides" in the dock turns each of them off. They only talk: the bike does what the keys and the tyres make it do. Best times stay in this browser, one for each bend, direction and set of conditions.
+Riding yourself: the ride waits until you press a riding key. Then a card says when to brake and to what speed, a board and a red band on the road mark the place, and a see-through rider shows the computer's ride or your own best. "Guides" in the dock turns each of them off. They only talk: the bike does what the keys and the tyres make it do. The ride stops when the window loses the focus or the settings open, and goes on after a countdown. Best times stay in this browser, one for each bend, direction and set of conditions.
 
 - `src/physics` the bike, tyres, rider and falls. No graphics, runs in tests.
 - `src/world` turns map data and terrain into a road. `turns.ts` finds the turn that was clicked. `tiles.ts` reads roads and buildings from the map's own tiles, which is what a ride uses when the detailed OpenStreetMap services do not answer. `vegetation.ts` places the trees: `crowns.ts` finds the treetops in a height survey, `stands.ts` fills the woods between them to the number real forests have.
@@ -66,7 +68,7 @@ It is a model, not a measurement. Do not use it to judge a safe speed on a real 
 
 ## Sharing
 
-The address holds the bend and every setting that differs from a fresh start there, so a reload or a copied link brings back the same ride. `src/app/link.ts` describes the format and checks everything on the way in. The share button also makes a picture of the moment and a video of the replay. The video is filmed while it plays, so a computer that cannot keep up gets a slow one.
+The address holds the bend and every setting that differs from a fresh start there, so a reload or a copied link brings back the same ride. A bend picked on the map has its own entry in the browser's history, so the Back button returns to the map, also while the bend is still being built. `src/app/link.ts` describes the format and checks everything on the way in. The share button also makes a picture of the moment and a video of the replay. The video is filmed while it plays, so a computer that cannot keep up gets a slow one.
 
 ## Hosting
 

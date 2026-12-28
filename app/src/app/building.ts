@@ -16,7 +16,7 @@ export class Building {
   start(lat: number, lon: number, hint?: Hint): (t: string, f: number) => void {
     const me = ++this.turn, known = [...LISTED, ...recent.list].find((b) => isAt(b, lat, lon, hint)) ?? null; this.goal = this.shown = 0; this.el.hidden = false; this.set(known);
     if (!known) sketch(lat, lon, hint).then((b) => { if (me === this.turn && !this.el.hidden) this.set(b); }).catch(() => { /* the bar will do, and the builder reports what is wrong */ });
-    const say = (t: string, f: number) => { this.text.textContent = t; this.goal = f; this.bar.style.transform = `scaleX(${f})`; }; say('Starting the graphics', 0.02);
+    const say = (t: string, f: number) => { if (me !== this.turn) return; /* another bend was picked meanwhile */ this.text.textContent = t; this.goal = f; this.bar.style.transform = `scaleX(${f})`; }; say('Starting the graphics', 0.02);
     this.last = performance.now(); requestAnimationFrame(this.step); return say;
   }
   private set(b: Bend | null) {

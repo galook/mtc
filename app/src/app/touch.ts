@@ -97,7 +97,7 @@ export class Touch {
 
   /** Choices that belong to this device rather than to the ride. */
   private choices() {
-    const p = this.p, now = asked(), pick = h('select', { 'aria-label': 'Picture detail', onchange: () => { ask(pick.value as Detail); const u = new URL(location.href); u.searchParams.delete('detail'); history.replaceState(null, '', u); location.reload(); } }, ...([['auto', 'Automatic'], ['light', 'Light'], ['full', 'Full']] as const).map(([v, t]) => h('option', { value: v }, t))); pick.value = now;
+    const p = this.p, now = asked(), pick = h('select', { 'aria-label': 'Picture detail', onchange: () => { ask(pick.value as Detail); const u = new URL(location.href); u.searchParams.delete('detail'); history.replaceState(history.state, '', u); location.reload(); } }, ...([['auto', 'Automatic'], ['light', 'Light'], ['full', 'Full']] as const).map(([v, t]) => h('option', { value: v }, t))); pick.value = now;
     const body = h('div', { class: 'body' }, h('label', { class: 'row pick' }, h('span', {}, 'Picture detail'), pick), h('p', { class: 'note' }, 'Light downloads less and needs less memory. Changing it loads the page again.')), root = document.documentElement;
     if ('DeviceOrientationEvent' in window) body.append(h('label', { class: 'check tilt' }, this.tilt, 'Steer by tilting the phone'), this.tiltNote);
     if (document.fullscreenEnabled) {
