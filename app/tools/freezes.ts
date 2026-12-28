@@ -44,7 +44,7 @@ async function ride(page: Page, bend: string, done: (name: string) => Promise<vo
   if (wants('cameras')) { await name('cameras'); for (const k of ['2', '3', '4', '5', '6', '1']) { await press(k, 60); await rest(1300); } }
   if (wants('restart')) { await name('restart'); await press('r', 60); await rest(2500); }
   if (wants('by hand')) { await run(`app.mode('assist')`); await name('by hand'); await rest(800); await run(key('w')); await rest(3500); for (const k of ['d', 'a', 'd']) { await press(k, 500); await rest(1200); } await press('s', 900); await rest(600); await press('r', 60); await rest(2500); await run(key('w', true)); }
-  if (wants('fall')) { /* the computer, told to go far too fast: a player's bike does not fall over by itself */ await run(`app.mode('auto')`); await rest(600); await name('fall'); await run(`app.c.cornerSpeed = 120, app.changed('both')`); await until('app.sim.down && app.T > app.sim.crashAt', 20); await rest(3000); await press('3', 60); await rest(2000); await press('1', 60); await run(`app.c.cornerSpeed = 0, app.changed('both')`); await rest(1500); }
+  if (wants('fall')) { await run(`app.mode('raw')`); await name('fall'); await rest(600); await run(key('w')); await rest(3500); await run(key('d')); await until('app.sim.down', 8); await run(`${key('d', true)}, ${key('w', true)}`); await rest(3000); await press('3', 60); await rest(2000); await press('1', 60); await press('r', 60); await rest(1500); }
   if (wants('rain')) { await run(`app.mode('auto')`); await rest(1000); await name('rain'); await run(`app.c.water = 1.5, app.changed('both')`); await rest(4500); await press('2', 60); await rest(1200); await press('1', 60); await run(`app.c.water = 0, app.changed('both')`); await rest(2500); }
   await done('');
 }

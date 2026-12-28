@@ -1,46 +1,41 @@
-import { D, G, L, type Bike } from './bike';
+import { D, G, L, type Bike, type WheelState } from './bike';
 
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
-/** Extra grip a player's tyres have. */
-export const GRIP = 1.4;
-/** Tightest turn at walking pace [m]. */
-const TIGHT = 3.5;
-/** How far the bike may tip forwards or backwards against the ground before the hand stops it [rad]. */
-const PLAY = 0.07;
-/** Speed backwards [m/s]. */
-const BACK = 2.2;
+/** A leaning bike turns as if it leaned this much less, because its wide tyres roll over to the side. */
+const WIDE = 0.87;
+/** The lean [rad] that goes with cornering at `a` [m/s2], left positive, and the other way round. */
+export const leanOf = (a: number) => -Math.atan(a / G) / WIDE;
+const corners = (lean: number) => -G * Math.tan(WIDE * lean);
+/** Past the angle at which it holds best a tyre only slides further, and a locked or spinning one slides anyway. */
+const slides = (w: WheelState) => w.fz > 50 && (w.slideV > 3 || (w.slideV > 0.8 && Math.abs(w.beta) > 0.07 + 0.07 * w.peak));
 
+/** How quickly the bars find that balance [1/s]. */
+const TRIM = 4;
 /**
- * How fast a player can turn at this speed [rad/s]: tight when slow, wide when fast, as far as the tyres hold. `mu` is the grip of the road without the extra, `most` the lean the rider is willing to use [degrees],
- * to which a player gets a bit more.
- */
-export const fullTurn = (v: number, mu: number, most: number) => Math.min(v / TIGHT, Math.min(Math.tan(((most + 8) * Math.PI) / 180), 0.8 * GRIP * mu) * G / Math.max(1, v));
-
-/**
- * The bike of a player, the way bikes in games are: it never has to be balanced. A steady hand holds it at the lean that fits the turn, and the bars go to the angle the turn needs, instead of the rider pushing them
- * the other way first and catching the bike as it falls over. Nothing here waits for anything else to swing back, so nothing can start to weave. Everything below the rider is as real as in the computer's ride:
- * engine, brakes, suspension, bumps, sliding tyres and whatever the bike runs into.
+ * How a player steers. A rider balances the bike by pushing its bars away from the bend first and then catching it, and with keys, which are on or off, that never stops swaying. So while both tyres grip, the bike is taken
+ * straight to the lean that is asked for, and the bars to the angle that goes with it.
+ * This is steering and nothing else. The tyres carry the bike round the bend with the grip they have. Once one of them slides, or a hard part lifts them off the road, the hand lets go and the bike does what it does with
+ * the computer's rider on it.
  */
 export class Steady {
-  /** Lean [rad] and how fast it changes, as the hand wants them now */ lean = 0; leanRate = 0; /** Turn that belongs to it [rad/s], left positive */ turn = 0; /** Rolling backwards, slowly and with the feet down */ back = false;
-  reset() { this.lean = this.leanRate = this.turn = 0; this.back = false; }
-  /** Torque on the bars for a turn of `want` [rad/s], left positive. */
-  update(b: Bike, want: number, dt: number): number {
-    const v = Math.max(1.5, b.speed), to = -Math.atan((v * want) / G), w = 9;
-    this.leanRate += clamp(w * w * (to - this.lean) - 2 * w * this.leanRate, -22, 22) * dt; this.leanRate = clamp(this.leanRate, -2.6, 2.6); this.lean += this.leanRate * dt;
-    const ahead = b.u[0] * b.R[0] + b.u[1] * b.R[3] < 0 ? -1 : 1, turn = (-G * Math.tan(this.lean)) / v; this.turn = turn * ahead; // backwards, bars to the left swing the front to the right
-    // the angle of the front wheel on the road for this turn, seen from the bars of a leaning bike, and a bit more or less when it does not turn enough or too much
-    const on = (b.p.p.fAxle[0] * (turn + 0.35 * clamp(turn - ahead * b.u[5], -0.6, 0.6))) / v, bars = clamp(Math.atan((on * Math.cos(this.lean)) / Math.cos(b.p.rake)), -0.9 * b.p.steerLimit, 0.9 * b.p.steerLimit);
+  /** Lean [rad] and how it changes, as the hand wants them now */ lean = 0; leanRate = 0; private leanAcc = 0; /** Turn that the bars add or take away until the bike turns as much as its lean calls for [rad/s] */ private trim = 0; /** Share of its grip the busier tyre has used over the last moment */ private used = 0; /** How firmly the hand holds: 1 while the tyres grip, 0 once they do not */ hold = 1;
+  reset(lean = 0) { this.lean = lean; this.leanRate = this.leanAcc = this.trim = this.used = 0; this.hold = 1; }
+  /** Torque on the bars for a lean of `to` [rad], `calm` of the usual quickness. Call once per step, before `push`. */
+  update(b: Bike, to: number, calm: number, dt: number): number {
+    // with ABS or on oil a tyre can be at its end without sliding much: then it no longer holds the bike up, and the hand must not do it instead
+    const share = (w: WheelState) => (w.fz > 50 ? w.use : 0); this.used += (Math.max(share(b.front), share(b.rear)) - this.used) * Math.min(1, dt / 0.25);
+    const lost = this.used > 1 || slides(b.front) || slides(b.rear) || (b.scrape > 700 && b.scrapeKind !== 'peg');
+    this.hold = clamp(this.hold + (lost ? -8 : 2) * dt, 0, 1); if (this.hold < 0.02) { this.lean = b.lean; this.leanRate = b.leanRate; }
+    const v = Math.max(1.5, b.speed), w = 9, was = this.leanRate; this.leanRate = clamp(was + clamp(w * w * (to - this.lean) - 2 * w * was, -18 * calm, 18 * calm) * dt, -2.4 * calm, 2.4 * calm); this.leanAcc = (this.leanRate - was) / dt; this.lean += this.leanRate * dt;
+    // the angle of the front wheel on the road for this turn, seen from the bars of a leaning bike. Then more or less, until lean and turn balance each other as they do on a real bike: the hand must not carry it round tighter than that
+    const turn = corners(this.lean) / v, miss = clamp(turn - b.u[5], -0.6, 0.6); this.trim = clamp(this.trim + TRIM * miss * dt, -0.8, 0.8); if (b.speed < 3 || this.hold < 1) this.trim *= 1 - 4 * dt; const on = (b.p.p.fAxle[0] * (turn + 0.35 * miss + this.trim)) / v, bars = clamp(Math.atan((on * Math.cos(this.lean)) / Math.cos(b.p.rake)), -0.9 * b.p.steerLimit, 0.9 * b.p.steerLimit);
     return clamp(6000 * (bars - b.q[D.steer]) - 190 * b.u[D.steer], -900, 900);
   }
-  /** The hand itself, as an extra force in the bike's own equations of motion. */
+  /** The hand on the bike, as an extra force in its own equations of motion. */
   push(b: Bike) {
-    const { R, u, P } = b, h = Math.hypot(R[0], R[3]) || 1, fx = R[0] / h, fy = R[3] / h;
-    const roll = clamp(30000 * (this.lean - b.lean) + 4500 * (this.leanRate - b.leanRate), -7000, 7000), yaw = clamp(700 * (this.turn - u[5]), -900, 900);
-    if (this.back) { const f = b.totalMass * clamp(2 * (-BACK - (u[0] * fx + u[1] * fy)), -2.5, 0); b.force(L.main, P[0], P[1], P[2], f * fx, f * fy, 0); }
-    // hard on the brakes the back may rise a little and hard on the throttle the front, but neither goes over
-    const F = b.front.contact, B = b.rear.contact, slope = clamp(Math.atan2(F[2] - B[2], Math.max(0.5, Math.hypot(F[0] - B[0], F[1] - B[1]))), -0.45, 0.45), nose = b.pitch + slope, past = nose - clamp(nose, -PLAY, PLAY), rate = u[4] * fx - u[3] * fy;
-    const pitch = past ? clamp(-26000 * past - 3200 * rate, -9000, 9000) : 0;
-    b.force(L.main, P[0], P[1], P[2], 0, 0, 0, roll * fx - pitch * fy, roll * fy + pitch * fx, yaw);
+    if (!this.hold) return; const { R, P } = b, h = Math.hypot(R[0], R[3]) || 1, fx = R[0] / h, fy = R[3] / h, roll = this.hold * clamp(30000 * (this.lean - b.lean) + 4500 * (this.leanRate - b.leanRate), -7000, 7000);
+    // it swings the bike about the ground, not about its middle, or leaning over would push the tyres aside and lift them
+    const m = this.hold * b.totalMass * b.cgHeight, s = Math.sin(this.lean), c = Math.cos(this.lean), side = m * (c * this.leanAcc - s * this.leanRate ** 2), up = -m * (s * this.leanAcc + c * this.leanRate ** 2);
+    b.force(L.main, P[0], P[1], P[2], side * fy, -side * fx, up, roll * fx, roll * fy, 0);
   }
 }

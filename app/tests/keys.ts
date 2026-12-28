@@ -30,7 +30,7 @@ export function personRide(i: number, back: boolean, o: { c?: Partial<Conditions
   while (!s.finished && s.time < 90) {
     if (s.time >= next) {
       next += 0.05; const at = s.auto.near.i, v = b.speed, hd = Math.atan2(b.u[1], b.u[0]), j = Math.min(L.n - 2, Math.round(at + Math.max(6, v))), x = L.x[j] - b.pos[0], y = L.y[j] - b.pos[1], curve = (2 * (y * Math.cos(hd) - x * Math.sin(hd))) / (x * x + y * y);
-      const e = -Math.atan((v * v * curve) / 9.81) - b.lean - b.leanRate * 0.25, dead = had ? 0.03 : 0.08, k = s.time - since < 0.12 ? had : e > dead ? 1 : e < -dead ? -1 : 0; if (k !== had) { had = k; since = s.time; }
+      const e = -Math.atan((v * v * curve) / 9.81) - b.lean - b.leanRate * 0.25, dead = had ? 0.03 : 0.08, over = b.lean * e < 0 && Math.abs(b.lean) > 0.05 ? 0.25 : dead, /* leaning too far, people let go first, and only press the other side when that is not enough */ k = s.time - since < 0.12 ? had : Math.abs(e) > over ? Math.sign(e) : 0; if (k !== had) { had = k; since = s.time; }
       let to = 99; for (let m = at; m <= Math.min(L.n - 1, at + Math.round(v)); m++) to = Math.min(to, 0.85 * L.v[m]); seen.push({ t: s.time + 0.2, k, gas: v < to - 0.4, brake: v > to + 0.8 });
     }
     while (seen.length && seen[0].t <= s.time) now = seen.shift()!;

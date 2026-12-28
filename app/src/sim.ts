@@ -1,8 +1,8 @@
 import { Autopilot, planLine, type Line } from './physics/autopilot';
 import { Bike, D, type Controls } from './physics/bike';
 import type { Conditions } from './physics/conditions';
-import { fullTurn, GRIP, Steady } from './physics/steady';
-import type { Surface } from './physics/surface';
+import { fullLean } from './physics/rider';
+import { leanOf, Steady } from './physics/steady';
 import { r1200gs, type BikeParams } from './physics/params';
 import { Ragdoll, ridingJoints } from './ride/body';
 import type { Ridden } from './ride/ride';
@@ -11,8 +11,8 @@ import { RUB, Wreck, type Rub } from './ride/wreck';
 import { findCorner, nearest, type RoadPath } from './world/road';
 import { RoadSurface, type HeightFn } from './world/surface';
 
-/** Keys are on or off; this builds the push up and lets it go the way hands would. */
-export const keyPush = (now: number, want: number, dt: number) => { const up = want * now >= 0 && Math.abs(want) > Math.abs(now), r = dt * (up ? 3 : 5); return now + Math.max(-r, Math.min(r, want - now)); };
+/** Keys are on or off; this builds the push up and lets it go the way hands would. Letting go is slower than changing sides, so that a bend can be ridden with a few presses. */
+export const keyPush = (now: number, want: number, dt: number) => { const up = want * now >= 0 && Math.abs(want) > Math.abs(now), r = dt * (up ? 3 : want ? 3.5 : 2); return now + Math.max(-r, Math.min(r, want - now)); };
 export type Mode = 'auto' | 'assist' | 'raw';
 /** How much is ridden: from a little before the chosen bend to just after it, or all of the road that is built. */
 export type Extent = 'bend' | 'road';
@@ -20,10 +20,10 @@ export type Outcome = 'riding' | 'made it' | 'low-side: front tyre let go' | 'lo
 export interface PlayerInput { steer: number; throttle: number; brake: number; rear: number; hang: number }
 export interface Sample { t: number; s: number; d: number; v: number; lean: number; tq: number; steer: number; useF: number; useR: number; fzF: number; fzR: number; ax: number; ay: number; peak: number; thr: number; brk: number; scr: number; gear: number; rpm: number; pose: Float32Array; body: Float32Array | null; /** Loose parts, see PN in ride/wreck.ts */ bits: Float32Array | null; /** Everything rubbing on the ground */ rubs: Rub[] }
 const NONE: Rub[] = [];
-/** Assisted riding: speed across the road at a full push [m/s], how quickly it is there [m/s2], how far from the edge of the asphalt it stops [m], how far ahead it looks [s], and how long a lean takes to build up [s]. */
-const ACROSS = 4, QUICK = 6, EDGE = 1.1, SEE = 0.5, LATE = 0.22;
-/** What a player's bike survives: how much of its speed something solid may take or turn aside within a moment [m/s], and how far from the asphalt the ride goes on [m]. */
-const TOUGH = 6, ASTRAY = 40;
+/** Assisted riding: speed across the road at a full push [m/s], how quickly it is there and never less than `LEAST` [m/s2], how far from the edge of the asphalt it stops [m], the share of the grip that bend and swerve may use together, the tightest bend it cuts into [m], how far ahead it looks [s], and how long a lean takes to build up [s]. */
+const ACROSS = 4, QUICK = 6, LEAST = 0.8, EDGE = 1.1, SPARE = 0.58, TIGHTEST = 8, SEE = 0.5, LATE = 0.22;
+/** How fast the assisted rider's brakes come off once the key is let go [m/s3]. */
+const LET_GO = 16;
 
 /** Bike parameters after applying what the user changed. */
 export function applyConditions(c: Conditions): BikeParams {
@@ -45,13 +45,13 @@ export class Simulation {
   outcome: Outcome = 'riding'; cause = ''; down = false; time = 0; samples: Sample[] = []; startIndex = 0; crashAt = -1; /** When everything had come to rest after a fall, -1 until then */ settledAt = -1; private calm = 0; private lying = 0; maxLean = 0; minGrip = 1; apexSpeed = 0;
   doll: Ragdoll | null = null; wreck: Wreck | null = null;
   /** Rails, stones and trees; without them the ground beside the road is empty */ solids: Solids | null = null; private barrier: Barrier | null = null;
-  private acc = 0; private recAt = 0; private slipF = 0; private slipR = 0; private fired = 0; private prevLean = 0; private gustT = 0; private offT = 0; private reachedEnd = false; private slideSide = 0; private steady = new Steady(); private place = { at: 0, rate: 0 }; private still = 0; private blow = 0;
+  private acc = 0; private recAt = 0; private slipF = 0; private slipR = 0; private fired = 0; private prevLean = 0; private gustT = 0; private offT = 0; private reachedEnd = false; private slideSide = 0; private pull = 0; private steady = new Steady(); private move = { at: 0, rate: 0, push: 0 };
   constructor(public road: RoadPath, ground: HeightFn, public c: Conditions, public cornerAt: number) {
     this.corner = findCorner(road, cornerAt, 12); this.surface = new RoadSurface(road, ground, c); this.reset();
   }
   reset() {
     const c = this.c; this.surface.refresh();
-    const own = this.mode !== 'auto', road = this.surface; this.bike = new Bike(applyConditions(c), own ? this.sticky : road); const b = this.bike; b.abs = c.abs; b.tc = c.tc; this.barrier = this.solids ? new Barrier(this.solids, own) : null; this.steady.reset(); b.outside = own ? (q) => { this.barrier?.push(q); if (q.riderOn) this.steady.push(q); } : this.barrier?.push ?? null;
+    this.bike = new Bike(applyConditions(c), this.surface); const b = this.bike; b.abs = c.abs; b.tc = c.tc; this.barrier = this.solids ? new Barrier(this.solids) : null; b.outside = this.mode === 'auto' ? this.barrier?.push ?? null : (q) => { this.barrier?.push(q); if (q.riderOn) this.steady.push(q); };
     this.line = planLine(this.road, c, this.corner); this.auto = new Autopilot(this.line, c);
     // set off about 110 m before the bend, from a spot where the road is nearly straight
     const ds = this.road.ds, L = this.line, st = this.corner.start, clear = Math.round(12 / ds); let bi = Math.max(4, st - Math.round(60 / ds)), bs = 1e9;
@@ -66,7 +66,7 @@ export class Simulation {
     this.startIndex = bi; const v0 = Math.min(L.v[bi], Math.sqrt(0.9 / Math.max(1e-5, ...Array.from(L.k.slice(bi, bi + clear), Math.abs)))); for (let i = bi; i < L.n; i++) { const m = Math.sqrt(v0 * v0 + 2 * 2.4 * (i - bi) * ds); if (m >= L.v[i]) break; L.v[i] = m; }
     const i = this.startIndex, l = this.line, z = this.surface.height(l.x[i], l.y[i]), r = this.road, pitch = Math.atan2(r.z[Math.min(r.n - 1, i + 2)] - r.z[Math.max(0, i - 2)], 4 * r.ds);
     b.reset(l.x[i], l.y[i], z, l.hdg[i], l.v[i], pitch); this.auto.reset(b); this.auto.at(i); this.surface.at(i);
-    this.outcome = 'riding'; this.cause = ''; this.down = false; this.doll = this.wreck = null; this.time = 0; this.samples = []; this.acc = this.recAt = this.slipF = this.slipR = this.fired = this.offT = 0; this.crashAt = this.settledAt = -1; this.calm = this.lying = 0; this.maxLean = 0; this.minGrip = 1; this.reachedEnd = false; this.apexSpeed = l.v[this.corner.apex]; this.prevLean = 0; this.slideSide = this.gustT = 0; this.place = { at: 0, rate: 0 }; this.still = this.blow = this.offAt = 0; this.leftAt = -1;
+    this.outcome = 'riding'; this.cause = ''; this.down = false; this.doll = this.wreck = null; this.time = 0; this.samples = []; this.acc = this.recAt = this.slipF = this.slipR = this.fired = this.offT = 0; this.crashAt = this.settledAt = -1; this.calm = this.lying = 0; this.maxLean = 0; this.minGrip = 1; this.reachedEnd = false; this.apexSpeed = l.v[this.corner.apex]; this.prevLean = 0; this.slideSide = this.pull = this.gustT = 0; this.steady.reset(); this.move = { at: 0, rate: 0, push: 0 };
     this.controls = { steer: 0, throttle: 0, brakeF: 0, brakeR: 0, hang: 0 };
   }
   /** Ground height for things that have come off. Looks near the last answer first, and everywhere once that is off the road. */
@@ -76,11 +76,9 @@ export class Simulation {
     this.mode = 'auto'; this.extent = r.extent; this.samples = r.samples; this.outcome = r.outcome; this.cause = r.cause; this.down = r.down; this.time = r.time; this.crashAt = r.crashAt; this.settledAt = r.settledAt; this.maxLean = r.maxLean; this.apexSpeed = r.apexSpeed;
     this.startIndex = r.startIndex; this.finishIndex = r.finishIndex; this.tail = r.tail; this.line = r.line; this.reachedEnd = r.outcome === 'made it'; this.doll = null; this.wreck = r.wreck && Object.assign(Object.create(Wreck.prototype) as Wreck, r.wreck);
   }
-  /** How fast the brakes come off once released [m/s3]; the braking cues allow for it */ readonly letGo = 60;
-  /** The road as a player's tyres feel it */ private sticky: Surface = { sample: (x, y, v, o) => { this.surface.sample(x, y, v, o); o.peak *= GRIP; o.slide *= GRIP; return o; } };
+  /** How fast the brakes come off once released [m/s3]; the braking cues allow for it */ get letGo() { return this.mode === 'raw' ? 60 : LET_GO; }
   get station() { return (this.auto.near.i + this.auto.near.t) * this.road.ds; }
 
-  /** When a player left the asphalt for more than a moment, -1 if not. The ride goes on, but its time counts for nothing. */ leftAt = -1; private offAt = 0;
   /** Time asked for so far. `time` moves in whole milliseconds, and a picture drawn by that has the bike 2 cm too far back or forward at 80 km/h. */
   get clock() { return this.time + this.acc; }
   advance(dtReal: number) { this.acc += Math.min(0.06, dtReal); const h = 0.001; while (this.acc >= h) { this.tick(h); this.acc -= h; } }
@@ -94,11 +92,17 @@ export class Simulation {
     if (this.down) { out.steer = out.throttle = out.brakeF = out.brakeR = 0; }
     else if (this.mode === 'auto') this.auto.update(b, h, out);
     else {
-      const A = this.auto, v = b.speed, full = fullTurn(v, A.line.mu, c.maxLean); A.steerTarget(b, h); /* keeps the position on the road up to date */ if (A.near.dist > 14) A.at(-1); // far off: look for the road everywhere
-      // the brake key held at a standstill rolls the bike backwards, and with no key at all a foot goes down
-      const S = this.steady, slow = v < 0.6; this.still = slow ? this.still + h : 0; if (I.throttle > 0.15 || !(I.brake > 0)) S.back = false; else if (this.still > 0.35) S.back = true;
-      out.steer = S.update(b, this.mode === 'assist' && !S.back ? this.follow(h, full) : -I.steer * full, h);
-      const at = (now: number, to: number) => now + (to - now) * Math.min(1, h * 12); out.throttle = at(out.throttle, I.throttle); out.brakeF = at(out.brakeF, S.back ? 0 : slow && I.throttle < 0.05 ? Math.max(0.3, I.brake) : I.brake); out.brakeR = at(out.brakeR, S.back ? 0 : Math.max(I.rear, I.brake * 0.35));
+      const A = this.auto, S = this.steady, target = A.steerTarget(b, h); // also keeps the position on the road up to date
+      const v = b.speed; let left = 1, to: number;
+      if (this.mode === 'assist') {
+        // The help: the bike follows the road, the keys move it across, and brake and throttle only get the grip that cornering leaves over.
+        const lat = (v * Math.abs(b.u[5])) / (0.9 * A.line.mu * 9.81); left = Math.sqrt(Math.max(0.04, 1 - lat * lat)); to = this.follow(h, -I.steer * Math.min(ACROSS, v * 0.35));
+      } else to = I.steer * fullLean(Math.max(1, v - 8 * out.brakeF - 3 * out.brakeR), A.line.mu, c.maxLean); // the player says how far to lean. Under braking the bike will soon be slower and can hold less
+      // the bike goes straight where the keys send it, until a tyre slides. Then the computer's rider has the bars, and has to catch it or fall
+      const firm = S.update(b, to, Math.min(1, 0.15 + (0.85 * A.line.mu) / 1.1), h); if (S.hold >= 1) { A.lean.reset(S.lean); out.steer = firm; } else out.steer = S.hold * firm + (1 - S.hold) * A.lean.update(b, this.mode === 'assist' ? target : to, h);
+      if (this.mode === 'assist') { // the keys ask for a push or a pull, and the rider's hand and foot give it smoothly
+        const ask = I.brake || I.rear ? -Math.max(I.brake * 11, I.rear * 6) * left : I.throttle ? I.throttle * 4 * left * Math.min(1, 0.3 + v / 14) : -0.5; this.pull += Math.max(-20 * h, Math.min(LET_GO * h, ask - this.pull)); const q = A.speedControls(b, h, v, this.pull); out.throttle = q.throttle; out.brakeF = q.brakeF; out.brakeR = q.brakeR;
+      } else { out.throttle += (I.throttle - out.throttle) * Math.min(1, h * 9); out.brakeF += (I.brake - out.brakeF) * Math.min(1, h * 10); out.brakeR += (Math.max(I.rear, I.brake * 0.1) - out.brakeR) * Math.min(1, h * 10); }
       out.hang = I.hang ? I.hang * c.hang * -1 : -Math.max(-1, Math.min(1, b.lean / 0.6)) * c.hang;
     }
     b.step(h, out);
@@ -114,21 +118,28 @@ export class Simulation {
   }
 
   /**
-   * Assisted: the turn [rad/s] that keeps the bike on the road where it is, and moves it across while a steering key is held, up to just short of the edges.
+   * Assisted: the lean that keeps the bike on the road, and moves it across at `want` [m/s] to the left. It stays short of the edges, and off the inside of a bend that would then be too tight for this speed.
    * It steers for a place ahead, as people do. Following the line under the wheels would copy every kink of the map's road into the lean.
    */
-  private follow(h: number, full: number) {
-    const A = this.auto, L = A.line, p = this.place, b = this.bike, v = Math.max(2, b.speed), i = A.near.i, key = this.input.steer; let lo = -99, hi = 99;
-    // the narrowest place from here to a second ahead
-    for (let j = Math.max(0, i - 2), e = Math.min(L.n - 1, i + Math.round(4 + v)); j <= e; j++) { const w = Math.max(0, this.road.hw[j] - EDGE), o = L.off[j]; lo = Math.max(lo, -w - o); hi = Math.min(hi, w - o); } lo = Math.min(0, lo); hi = Math.max(0, hi);
-    const near = (room: number) => (room > 0 ? Math.min(Math.sqrt(QUICK * room), 4 * room) : 3 * room), rate = Math.max(-near(p.at - lo), Math.min(near(hi - p.at), -key * Math.min(ACROSS, v * 0.35))), push = Math.max(-QUICK, Math.min(QUICK, (rate - p.rate) * 9)); p.rate += push * h; p.at += p.rate * h;
+  private follow(h: number, want: number) {
+    const A = this.auto, L = A.line, m = this.move, b = this.bike, v = Math.max(2, b.speed), at = A.near.i, grip = SPARE * L.mu * 9.81, bend = at + v * 1.5, soon = at + v * 0.5, slow = Math.min(1, v / 14); let lo = -99, hi = 99, kl = 0, kr = 0;
+    for (let i = at, end = Math.min(L.n - 1, at + Math.round(2 + v * 2.5)); i <= end; i++) {
+      const k = L.k[i], o = L.off[i], w = Math.max(0, this.road.hw[i] - EDGE), a = (1.05 * L.v[i]) ** 2; lo = Math.max(lo, -w - o); hi = Math.min(hi, w - o); if (i <= soon) { kl = Math.max(kl, k); kr = Math.max(kr, -k); }
+      if (i <= bend && Math.abs(k) > 1e-3) { const R = 1 / Math.abs(k), inside = Math.max(0, Math.min(R - a / grip, R - TIGHTEST)); if (k > 0) hi = Math.min(hi, inside); else lo = Math.max(lo, -inside); }
+    }
+    lo = Math.min(0, lo); hi = Math.max(0, hi); // the planned line is always allowed
+    // moving across takes lean of its own, and in a bend only as much as the bend leaves over
+    const toL = slow * Math.max(LEAST, Math.min(QUICK, grip - v * v * kl)), toR = slow * Math.max(LEAST, Math.min(QUICK, grip - v * v * kr));
+    // slower the closer it gets to where it must stop, and back again when that place has moved
+    const near = (room: number, stop: number) => (room > 0 ? Math.min(Math.sqrt(1.2 * stop * room), 4 * room) : 1.3 * room), rate = Math.max(-ACROSS, Math.min(ACROSS, Math.max(-near(m.at - lo, toL), Math.min(near(hi - m.at, toR), want))));
+    m.push = Math.max(-toR, Math.min(toL, (rate - m.rate) * 9)); m.rate += m.push * h; m.at += m.rate * h; A.shift = m.at; A.shiftRate = m.rate; A.shiftPush = m.push;
     // a lean takes a moment to build up, so this steers from where the bike will be by then
-    const w = b.u[5] * LATE, h0 = Math.atan2(b.u[1], b.u[0]), hd = h0 + w, on = b.speed * LATE, see = 2.5 + v * SEE, s = Math.min(L.n - 1.001, i + A.near.t + (see + on) / this.road.ds), j = Math.floor(s), f = s - j, q = p.at + (p.rate * (see + on)) / v, at = L.hdg[j];
-    const x = L.x[j] + (L.x[j + 1] - L.x[j]) * f - Math.sin(at) * q - b.pos[0] - on * Math.cos(h0 + w / 2), y = L.y[j] + (L.y[j + 1] - L.y[j]) * f + Math.cos(at) * q - b.pos[1] - on * Math.sin(h0 + w / 2), turn = (2 * v * (y * Math.cos(hd) - x * Math.sin(hd))) / Math.max(4, x * x + y * y) + push / v;
-    return b.speed < 0.5 ? 0 : Math.max(-full, Math.min(full, turn));
+    const w = b.u[5] * LATE, h0 = Math.atan2(b.u[1], b.u[0]), hd = h0 + w, on = b.speed * LATE, see = 2.5 + v * SEE, s = Math.min(L.n - 1.001, at + A.near.t + (see + on) / this.road.ds), j = Math.floor(s), f = s - j, q = m.at + (m.rate * (see + on)) / v, dir = L.hdg[j];
+    const x = L.x[j] + (L.x[j + 1] - L.x[j]) * f - Math.sin(dir) * q - b.pos[0] - on * Math.cos(h0 + w / 2), y = L.y[j] + (L.y[j + 1] - L.y[j]) * f + Math.cos(dir) * q - b.pos[1] - on * Math.sin(h0 + w / 2);
+    // as much as the bend needs, also when that is more than the tyres have: too fast is too fast
+    const cap = Math.max(0.8 * L.mu * 9.81, v * v * Math.max(kl, kr)), a = (2 * v * v * (y * Math.cos(hd) - x * Math.sin(hd))) / Math.max(4, x * x + y * y) + m.push; return Math.max(-1.05, Math.min(1.05, leanOf(Math.max(-cap, Math.min(cap, a)))));
   }
-  /** How far the bike is from the asphalt [m]. */
-  private astray() { const n = this.auto.near, r = this.road, x = this.bike.pos[0] - r.x[n.i], y = this.bike.pos[1] - r.y[n.i]; return Math.hypot(x, y) - r.hw[n.i]; }
+
   private judge(h: number) {
     const b = this.bike, lean = b.lean, a = Math.abs(lean), f = b.front, r = b.rear;
     if (!Number.isFinite(b.pos[0])) { this.outcome = 'fell'; this.down = true; return; }
@@ -137,11 +148,10 @@ export class Simulation {
       if (f.slideV > 1.6 && Math.abs(f.beta) > 0.16 && f.fz > 50) this.slipF += h; else this.slipF = Math.max(0, this.slipF - h * 0.5);
       if (r.slideV > 1.8 && Math.abs(r.beta) > 0.16 && r.fz > 50) { this.slipR += h; this.slideSide = Math.sign(lean); } else this.slipR = Math.max(0, this.slipR - h * 0.4);
       if (b.scrape > 700 && b.scrapeKind !== 'peg') this.fired += h; else this.fired = Math.max(0, this.fired - h * 0.2);
-      const off = Math.abs(this.auto.near.dist) > 0 ? !(f.onRoad || r.onRoad) : false; if (off) this.offT += h; else this.offAt = this.time; if (this.mode !== 'auto' && this.offT > 0.9 && this.leftAt < 0) this.leftAt = this.offAt;
+      const off = Math.abs(this.auto.near.dist) > 0 ? !(f.onRoad || r.onRoad) : false; if (off) this.offT += h;
       const thrown = this.slipR > 0.02 && this.slideSide && lean * this.slideSide < -0.35 && Math.abs(b.leanRate) > 2.5;
-      const own = this.mode !== 'auto', B = this.barrier; this.blow += ((B?.shove ?? 0) - 3 * this.blow) * h; // brushing along a rail is fine, but it cannot carry a fast bike round a tight bend
-      const struck = b.speed > 4 && a < (own ? 1.13 : 0.85) ? /* further over it is falling already, and what it touches is not to blame */ own && B && this.blow > TOUGH ? { what: B.by } : B?.hits.find((q) => (own ? q.into > TOUGH : q.force > 1500)) : undefined;
-      if (a > 1.13 || b.R[8] < 0.3 || (thrown && !own) || struck) {
+      const struck = b.speed > 4 && a < 0.85 ? /* further over it is falling already, and what it touches is not to blame */ this.barrier?.hits.find((q) => q.force > 1500) : undefined;
+      if (a > 1.13 || b.R[8] < 0.3 || thrown || struck) {
         this.down = true; b.riderOn = false; this.crashAt = this.time;
         const wetTxt = this.c.water > 0.1 ? ' on the wet surface' : '';
         if (struck) { this.outcome = 'ran off the road'; this.cause = `Hit a ${struck.what} at ${(b.speed * 3.6).toFixed(0)} km/h.`; }
@@ -151,8 +161,8 @@ export class Simulation {
         else if (this.slipF >= this.slipR && this.slipF > 0) { this.outcome = 'low-side: front tyre let go'; this.cause = `The front asked for more than the ${f.peak.toFixed(2)} g the road could give${wetTxt}.`; }
         else if (this.slipR > 0) { this.outcome = 'low-side: rear tyre let go'; this.cause = `The rear asked for more than the ${r.peak.toFixed(2)} g the road could give${wetTxt}.`; }
         else { this.outcome = 'fell'; this.cause = 'The bike leaned past the point where the tyres could hold it.'; }
-      } else if (own ? off && this.astray() > ASTRAY : this.offT > 0.9 && this.outcome === 'riding') { this.outcome = 'ran off the road'; this.cause = own ? 'Left the road and did not come back.' : `Ran out of road at ${(b.speed * 3.6).toFixed(0)} km/h: the corner needed more lean than the bike had.`; }
-      else if (!own && b.speed < 1.6 && this.time > 1) { this.outcome = this.outcome === 'riding' ? 'stopped' : this.outcome; this.down = false; b.u.fill(0); }
+      } else if (this.offT > 0.9 && this.outcome === 'riding') { this.outcome = 'ran off the road'; this.cause = `Ran out of road at ${(b.speed * 3.6).toFixed(0)} km/h: the corner needed more lean than the bike had.`; }
+      else if (b.speed < 1.6 && this.time > 1) { this.outcome = this.outcome === 'riding' ? 'stopped' : this.outcome; this.down = false; b.u.fill(0); }
       if (!this.reachedEnd && this.auto.near.i > this.finishIndex && this.outcome === 'riding') { this.reachedEnd = true; this.outcome = 'made it'; this.cause = ''; }
     }
     this.prevLean = lean;
