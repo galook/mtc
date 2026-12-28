@@ -88,6 +88,8 @@ const kmh = (v: number) => Math.round(v * 3.6), metres = (m: number) => `${Math.
 /** What the player pressed, moment by moment. The bike slows by itself too, so only this tells whether someone braked. */
 export interface Asked { t: number; brake: boolean; gas: boolean }
 export interface Ridden { samples: Sample[]; asked: Asked[]; line: Pick<Line, 'n' | 'v'>; zones: Zone[]; ds: number; outcome: Outcome; cause: string }
+/** A ride as `advise` wants it. One that went on across a meadow ends where it left the road, because that is where it went wrong. */
+export function rode(s: Pick<Simulation, 'samples' | 'outcome' | 'cause' | 'leftAt'> & { road: { ds: number } }, line: Ridden['line'], zones: Zone[], asked: Asked[]): Ridden { const off = s.leftAt >= 0; return { samples: off ? s.samples.filter((q) => q.t <= s.leftAt) : s.samples, asked, line, zones, ds: s.road.ds, outcome: off ? 'ran off the road' : s.outcome, cause: s.cause }; }
 /** One or two sentences on what to do differently, each worked out from the recorded ride against the plan. Says nothing rather than guess. */
 export function advise(r: Ridden): string[] {
   const up = r.samples.filter((q) => !q.pose[15]), V = r.line.v, n = up.length, ds = r.ds; if (n < 10) return [];

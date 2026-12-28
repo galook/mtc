@@ -1,7 +1,7 @@
 import { Progress, readPace, STEPS, type Pace, type Tell } from '../progress';
 import type { Hint } from '../world/turns';
 import { isAt, shape, words, type Bend } from './bend';
-import { h } from './dom';
+import { h, icon } from './dom';
 import { LISTED } from './pictures';
 import { recent } from './recent';
 import { sketch } from './sketch';
@@ -11,8 +11,8 @@ const ACROSS = 150;
 /** How long each step took here before: for the first bend after opening the page, when shaders are built and programs started, and for the others. */
 const FIRST = 'turn-sim.pace.first', NEXT = 'turn-sim.pace.next';
 const kept = (key: string): Pace => { try { return readPace(localStorage.getItem(key)); } catch { return {}; /* private window */ } };
-/** The first picture of a page takes about four times as long as that of a later bend, because all its shaders are built then. */
-const later = (): Pace => { const first = kept(FIRST); return { ...first, picture: (first.picture ?? STEPS.picture.each) / 4, ...kept(NEXT) }; };
+/** A later bend finds nearly all its shaders built. */
+const later = (): Pace => { const first = kept(FIRST); return { ...first, shaders: (first.shaders ?? STEPS.shaders.each) / 2, ...kept(NEXT) }; };
 /**
  * The screen shown while a bend is built: its name, its numbers and its road, which fills up as time passes. Half a road
  * means half of the wait, as well as `src/progress.ts` can tell.
@@ -21,7 +21,9 @@ export class Building {
   private about = h('div', { class: 'about' }); private step = h('p', { 'aria-live': 'polite' }); private count = h('span'); private part = h('b', { role: 'progressbar', 'aria-label': 'Building the bend' }); /** Only shows while the road is not known yet */ private bar = h('i');
   readonly el = h('div', { class: 'loading', hidden: true }, h('div', {}, h('div', { class: 'brand' }, h('i', { class: 'post' }), 'Building the bend'), this.about, h('div', { class: 'doing' }, this.step, this.count, this.part), h('div', { class: 'bar' }, this.bar)));
   private road: SVGElement | null = null; private line: SVGGeometryElement | null = null; private dot: SVGElement | null = null; private long = 0; private filled = 0; private last = 0; private turn = 0; private progress = new Progress(); private store = FIRST;
-  /** Opens the screen for a bend. The result takes what has been done. */
+  /** `leave` goes back to the map before the bend is there. */
+  constructor(leave: () => void) { this.el.lastElementChild!.append(h('button', { type: 'button', class: 'stop', 'aria-keyshortcuts': 'Escape', onclick: leave }, icon('map'), 'Back to the map')); }
+  /** Opens the screen for a bend. The result takes what has been done. A bend that was left goes on telling its own progress, which nobody sees any more. */
   start(lat: number, lon: number, hint?: Hint): Tell {
     const me = ++this.turn, known = [...LISTED, ...recent.list].find((b) => isAt(b, lat, lon, hint)) ?? null, p = (this.progress = new Progress(this.store === FIRST ? kept(FIRST) : later())); this.filled = 0; this.el.hidden = false; this.set(known);
     if (!known) sketch(lat, lon, hint).then((b) => { if (me === this.turn && !this.el.hidden) this.set(b); }).catch(() => { /* the bar will do, and the builder reports what is wrong */ });

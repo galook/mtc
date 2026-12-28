@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { advise, Best, brakePoint, ownPlan, rideKey, timeAt, zonesOf } from '../src/app/cues';
+import { advise, Best, brakePoint, ownPlan, rideKey, rode, timeAt, zonesOf } from '../src/app/cues';
 import { defaults } from '../src/physics/conditions';
 import { Shadow } from '../src/render/ghost';
 import { follow } from './follow';
 import { nearest } from '../src/world/road';
 import { ROADS, sim } from './roads';
-const told = (r: ReturnType<typeof follow>) => advise({ samples: r.s.samples, asked: r.asked, line: r.s.line, zones: r.cues.zones, ds: r.s.road.ds, outcome: r.s.outcome, cause: r.s.cause });
+const told = (r: ReturnType<typeof follow>) => advise(rode(r.s, r.s.line, r.cues.zones, r.asked));
 
 describe('cues for a player', () => {
   it('move with the conditions: a wet road asks for less speed and a longer braking distance', () => {
@@ -20,8 +20,8 @@ describe('with a speed set for the bend', () => {
 });
 
 describe('what to change after a ride', () => {
-  it('names the metres the brakes came late', () => { let n = 0; for (const [i, late] of [[0, 18], [4, 18], [9, 16], [18, 18]] as const) { const r = follow(i, false, { late, delay: 0.05 }), m = told(r)[0].match(/^You braked (\d+) m late/); if (r.s.outcome === 'made it') continue; n++; expect(m, `${ROADS[i].name}: ${told(r).join(' ')}`).toBeTruthy(); expect(Math.abs(Number(m![1]) - late), told(r)[0]).toBeLessThan(4); } expect(n).toBeGreaterThan(1); }, 60000);
-  it('says so when nobody braked, and never claims braking that was not there', () => { const r = follow(0, false, { late: 1e9 }); expect(r.s.outcome).not.toBe('made it'); expect(told(r)[0]).toMatch(/^You did not brake/); });
+  it('names the metres the brakes came late', () => { let n = 0; for (const [i, late] of [[13, 14], [13, 18], [15, 18]] as const) { const r = follow(i, false, { late, delay: 0.05, pull: /* a soft hand, a firm one still makes it */ 0.08 }), m = told(r)[0].match(/^You braked (\d+) m late/); if (r.s.leftAt < 0) continue; n++; expect(m, `${ROADS[i].name}: ${told(r).join(' ')}`).toBeTruthy(); expect(Math.abs(Number(m![1]) - late), told(r)[0]).toBeLessThan(4); } expect(n).toBeGreaterThan(1); }, 60000);
+  it('says so when nobody braked, and never claims braking that was not there', () => { const r = follow(0, false, { late: 1e9 }); expect(r.s.leftAt).toBeGreaterThan(0); expect(told(r)[0]).toMatch(/^You did not brake/); });
   it('does not blame the brakes when the bike fell before the braking point', () => { const r = follow(0, false, { late: 1e9 }), z = r.cues.zones[0], short = r.s.samples.filter((q) => q.s < z.from - 12); expect(short.length).toBeGreaterThan(60); const t = advise({ samples: short, asked: r.asked, line: r.s.line, zones: r.cues.zones, ds: 1, outcome: 'fell', cause: '' }).join(' '); expect(t).not.toMatch(/brake/i); });
   it('measures the distance to the line, on the side the rider really was', () => {
     let n = 0; for (const steer of [-1, 1]) for (const i of [0, 4, 9, 15, 18]) { const r = follow(i, false, { steer }), up = r.s.samples.filter((q) => !q.pose[15] && Math.abs(q.lean) < 0.8), q = up[Math.floor(up.length * 0.4)], cut = r.s.samples.filter((p) => p.t <= q.t), m = advise({ samples: cut, asked: [], line: r.s.line, zones: [], ds: 1, outcome: 'fell', cause: '' }).join(' ').match(/([\d.]+) m to the (left|right) of the line/);

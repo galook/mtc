@@ -5,7 +5,7 @@ import { Markers } from '../render/markers';
 import type { View } from '../render/view';
 import { applyConditions, type Mode, type Simulation } from '../sim';
 import type { Place } from '../world/place';
-import { advise, Best, Cues, firmly, ownPlan, rideKey, SAY, timeAt, type Asked, type Cue } from './cues';
+import { advise, Best, Cues, firmly, ownPlan, rideKey, rode, SAY, timeAt, type Asked, type Cue } from './cues';
 import { h, segmented } from './dom';
 import { isRiding } from './keys';
 
@@ -13,8 +13,8 @@ type Who = 'computer' | 'best' | 'off';
 interface Wants { cues: boolean; line: boolean; ghost: Who }
 const FIRST: Record<'assist' | 'raw', Wants> = { assist: { cues: true, line: true, ghost: 'computer' }, raw: { cues: false, line: false, ghost: 'off' } };
 const KEYS: Record<'assist' | 'raw', [string[], string][]> = {
-  assist: [[['W'], 'throttle'], [['S'], 'brake'], [['A', 'D'], 'move across the lane'], [['R'], 'start again']],
-  raw: [[['W'], 'throttle'], [['S'], 'front brake'], [['Space'], 'rear brake'], [['A', 'D'], 'lean, let go to come upright'], [['Q', 'E'], 'hang off'], [['R'], 'start again']],
+  assist: [[['W'], 'throttle'], [['S'], 'brake, then roll back'], [['A', 'D'], 'move across the lane'], [['P'], 'pause'], [['R'], 'start again']],
+  raw: [[['W'], 'throttle'], [['S'], 'brake, then roll back'], [['Space'], 'rear brake'], [['A', 'D'], 'turn, let go to come upright'], [['Q', 'E'], 'hang off'], [['P'], 'pause'], [['R'], 'start again']],
 };
 const PREFS = 'turn-sim.coach';
 const store = (() => { try { return localStorage; } catch { return null; } })(), sec = (t: number) => `${t.toFixed(1)} s`;
@@ -23,19 +23,19 @@ const put = (e: HTMLElement, t: string) => { if (e.textContent !== t) e.textCont
 /** Helps someone ride the bend: waits until they are ready, says when to brake and how fast to go, shows a ride to chase, and afterwards says what to change. It only talks; the bike does what the keys and the tyres make it do. */
 export class Coach {
   /** Keys and countdown before a ride */ card: HTMLElement; /** What to do now, while riding */ cue: HTMLElement; /** Times and advice after a ride */ notes: HTMLElement; /** What of this to show */ switches: HTMLElement;
-  private keys = h('dl', { class: 'keys' }); private count = h('b', { class: 'count' }); private plan = h('p'); private ask = h('div', { class: 'ask' }); private act = h('b'); private to = h('span'); private far = h('i'); private bar = h('em', {}, this.far); private gap = h('small'); private times = h('p', { class: 'times' }); private says = h('p'); private kept: Best = new Best(store); private pick: ReturnType<typeof segmented<Who>>; private boxC: HTMLInputElement; private boxL: HTMLInputElement;
-  private ghost = new Ghost(); private marks = new Markers(); private wants: Record<'assist' | 'raw', Wants>; private sim: Simulation | null = null; private mode: Mode = 'auto'; private phase: 'card' | 'count' | 'ride' = 'ride'; private left = 0; private cues: Cues | null = null; private line!: Simulation['line']; private asked: Asked[] = []; private last = ''; private key = ''; private shadow: { key: string; ride: Shadow } | null = null; private best: Moment[] | null = null; private over = false; private slowmo = false; private look = 0; /** The ride's clock at the last look, so a pause teaches the cues nothing */ private seen = 0; private lastCue: Cue | null = null;
+  private title = h('h2', {}, 'Paused'); private keys = h('dl', { class: 'keys' }); private start = h('button', { type: 'button', class: 'primary', onclick: () => this.go() }, 'Start'); private count = h('b', { class: 'count' }); private plan = h('p'); private ask = h('div', { class: 'ask' }); private act = h('b'); private to = h('span'); private far = h('i'); private bar = h('em', {}, this.far); private gap = h('small'); private times = h('p', { class: 'times' }); private says = h('p'); private kept: Best = new Best(store); private pick: ReturnType<typeof segmented<Who>>; private boxC: HTMLInputElement; private boxL: HTMLInputElement;
+  private ghost = new Ghost(); private marks = new Markers(); private wants: Record<'assist' | 'raw', Wants>; private sim: Simulation | null = null; private mode: Mode = 'auto'; /** card: waits for the player. count: about to set off. rest: paused on the way. */ private phase: 'card' | 'count' | 'ride' | 'rest' = 'ride'; private left = 0; /** Every button of the gamepad has been let go since the pause began */ private free = false; private cues: Cues | null = null; private line!: Simulation['line']; private asked: Asked[] = []; private last = ''; private key = ''; private shadow: { key: string; ride: Shadow } | null = null; private best: Moment[] | null = null; private over = false; private slowmo = false; private look = 0; /** The ride's clock at the last look, so a pause teaches the cues nothing */ private seen = 0; private lastCue: Cue | null = null;
   constructor(private view: View, private again: () => void) {
     this.wants = structuredClone(FIRST); try { const w = JSON.parse(store?.getItem(PREFS) ?? '{}'); for (const m of ['assist', 'raw'] as const) Object.assign(this.wants[m], w?.[m]); } catch { /* start with the usual settings */ }
     const box = (label: string, k: 'cues' | 'line') => { const i = h('input', { type: 'checkbox', onchange: () => this.want({ [k]: i.checked }) }); return [h('label', { class: 'check' }, i, label), i] as const; }, [cl, c] = box('Braking cues', 'cues'), [ll, l] = box('Line on the road', 'line'); this.boxC = c; this.boxL = l;
     this.pick = segmented<Who>('Ghost', [['computer', 'Computer'], ['best', 'My best'], ['off', 'Off']], 'computer', (v) => this.want({ ghost: v }));
-    this.card = h('div', { class: 'ready', hidden: true }, h('div', { class: 'how-to' }, this.keys, h('button', { type: 'button', class: 'primary', onclick: () => this.go() }, 'Start'), h('small', {}, 'or press any riding key')), this.count, this.plan);
+    this.card = h('div', { class: 'ready', hidden: true }, h('div', { class: 'how-to' }, this.title, this.keys, this.start, h('small', {}, 'or press any riding key')), this.count, this.plan);
     this.ask.append(this.act, this.to); this.cue = h('div', { class: 'cue', hidden: true }, this.ask, this.bar, this.gap);
     this.notes = h('div', { class: 'advice', hidden: true, role: 'status' }, this.times, this.says, h('button', { type: 'button', onclick: () => this.again() }, 'Ride again (R)'));
     const pop = h('div', { class: 'choices', hidden: true }, cl, ll, h('div', { class: 'who' }, h('span', {}, 'Ride against'), this.pick.el)), open = (on: boolean) => { pop.hidden = !on; b.setAttribute('aria-expanded', String(on)); }, b = h('button', { type: 'button', 'aria-expanded': 'false', onclick: () => open(!!pop.hidden) }, 'Guides');
     this.switches = h('div', { class: 'guides', hidden: true }, b, pop); addEventListener('pointerdown', (e) => { if (!this.switches.contains(e.target as Node)) open(false); }, true); this.switches.addEventListener('keydown', (e) => { if (e.key === 'Escape') { open(false); b.focus(); e.stopPropagation(); } });
     view.root.add(this.ghost.group, this.marks.group);
-    addEventListener('keydown', (e) => { if (this.phase !== 'card' || e.metaKey || e.ctrlKey || e.altKey || !this.card.offsetParent || /INPUT|SELECT|TEXTAREA|BUTTON/.test((e.target as HTMLElement).tagName ?? '')) return; if (isRiding(e) || e.key === 'Enter') { e.preventDefault(); this.go(); } });
+    addEventListener('keydown', (e) => { if (!this.still || e.repeat || e.metaKey || e.ctrlKey || e.altKey || !this.card.offsetParent || /INPUT|SELECT|TEXTAREA|BUTTON/.test((e.target as HTMLElement).tagName ?? '')) return; if (isRiding(e) || e.key === 'Enter') { e.preventDefault(); this.go(); } });
   }
   private get w(): Wants { return this.wants[this.mode === 'raw' ? 'raw' : 'assist']; }
   /** Puts everything where the ride screen has room for it. */
@@ -59,13 +59,19 @@ export class Coach {
   }
   /** Before the first ride in a place, while the loading card is still up: the ghost and the marks on the road are there to be drawn once, so that they do not hold up the first ride by hand. */
   async ready(S: Simulation) { try { await this.ghost.load(applyConditions(S.c)); } catch { /* tried again when it is needed */ } if (this.marks.group.children.length) return; const G = this.view.ground, line = ownPlan(S); this.marks.set(line, new Cues(line, S.startIndex, S.road.ds).zones, S.road, S.startIndex, S.line.n, (x, y) => G.height(x, y), S.c.traffic); }
-  /** The player is ready. */
-  go() { if (this.phase !== 'card') return; this.phase = 'count'; this.left = 2.1; this.paint(); }
-  private paint() { this.card.classList.toggle('counting', this.phase === 'count'); put(this.count, this.phase === 'count' ? String(Math.max(1, Math.ceil(this.left / 0.7))) : ''); }
+  /** The ride stands still until the player says so. */
+  get still() { return this.phase === 'card' || this.phase === 'rest'; }
+  /** Stopped on the way, not at the start. */
+  get paused() { return this.phase === 'rest'; }
+  /** The player is ready, at the start or after a pause. */
+  go() { if (!this.still) return; this.phase = 'count'; this.left = 2.1; this.paint(); }
+  /** Stops a ride that has set off. It goes on where it was, after the same countdown as at the start. */
+  rest() { const S = this.sim; if (this.mode === 'auto' || !S || S.down || S.finished || this.still) return; this.phase = 'rest'; this.free = false; this.plan.textContent = ''; this.card.hidden = false; this.paint(); }
+  private paint() { this.title.hidden = this.phase !== 'rest'; put(this.start, this.phase === 'rest' ? 'Ride on' : 'Start'); this.card.classList.toggle('counting', this.phase === 'count'); put(this.count, this.phase === 'count' ? String(Math.max(1, Math.ceil(this.left / 0.7))) : ''); }
 
   /** Once per frame before a ride: true while it has to stand still. */
   wait(dt: number): boolean {
-    if (this.phase === 'ride') return false; if (this.phase === 'card') { if (navigator.getGamepads?.().some((g) => g?.connected && g.buttons.some((b) => b.pressed))) this.go(); } else { this.left -= dt; this.paint(); if (this.left <= 0) { this.phase = 'ride'; this.card.hidden = true; } }
+    if (this.phase === 'ride') return false; if (this.still) { const pressed = !!navigator.getGamepads?.().some((g) => g?.connected && g.buttons.some((b) => b.pressed)); if (!pressed) this.free = true; else if (this.phase === 'card' || this.free) this.go(); } else if (this.phase === 'count') { this.left -= dt; this.paint(); if (this.left <= 0) { this.phase = 'ride'; this.card.hidden = true; } }
     return this.phase !== 'ride';
   }
   /** Every frame, also while waiting: `t` is the moment on screen, `live` whether the player is riding now, `rate` the playback speed. */
@@ -85,8 +91,8 @@ export class Coach {
     this.far.style.transform = `scaleX(${soon ? Math.max(0, Math.min(1, c.dist / 60)) : c.act === 'brake' && z ? Math.max(0, Math.min(1, (v - z.v) / Math.max(1, z.v0 - z.v))) : 0})`;
   }
   private finish() {
-    const S = this.sim!, sm = S.samples, made = S.outcome === 'made it', ds = S.road.ds, line = Math.floor(sm[sm.length - 1].s / ds) * ds, /* when the front of the frame crossed the last whole metre, so the time does not depend on the frame rate */ t = timeAt(sm, line) ?? S.time, was = this.kept.time(this.key), counts = made && !this.slowmo, first = counts && this.kept.offer(this.key, t, sm), ref = this.track, at = ref && this.chase === 'computer' ? timeAt(ref, line) : null;
-    put(this.times, [made ? sec(t) : '', first ? (was ? `your best by ${(was - t).toFixed(1)} s` : 'your first time here') : was ? `best ${sec(was)}` : '', made && at != null ? `${sec(Math.abs(t - at))} ${t > at ? 'behind' : 'ahead of'} the computer` : '', made && this.slowmo ? 'slow motion, so it does not count' : ''].filter(Boolean).join(', '));
-    put(this.says, advise({ samples: sm, asked: this.asked, line: this.line, zones: this.cues!.zones, ds, outcome: S.outcome, cause: S.cause }).join(' ')); this.notes.hidden = !this.times.textContent && !this.says.textContent; if (first) { this.best = this.kept.ride(this.key); const [, mine] = this.pick.el.children as any as HTMLButtonElement[]; mine.disabled = !this.best; mine.title = ''; }
+    const S = this.sim!, sm = S.samples, made = S.outcome === 'made it', ds = S.road.ds, line = Math.floor(sm[sm.length - 1].s / ds) * ds, /* when the front of the frame crossed the last whole metre, so the time does not depend on the frame rate */ t = timeAt(sm, line) ?? S.time, was = this.kept.time(this.key), counts = made && !this.slowmo && S.leftAt < 0, first = counts && this.kept.offer(this.key, t, sm), ref = this.track, at = ref && this.chase === 'computer' ? timeAt(ref, line) : null;
+    put(this.times, [made ? sec(t) : '', first ? (was ? `your best by ${(was - t).toFixed(1)} s` : 'your first time here') : was ? `best ${sec(was)}` : '', made && at != null ? `${sec(Math.abs(t - at))} ${t > at ? 'behind' : 'ahead of'} the computer` : '', made && S.leftAt >= 0 ? 'off the road on the way, so it does not count' : made && this.slowmo ? 'slow motion, so it does not count' : ''].filter(Boolean).join(', '));
+    put(this.says, advise(rode(S, this.line, this.cues!.zones, this.asked)).join(' ')); this.notes.hidden = !this.times.textContent && !this.says.textContent; if (first) { this.best = this.kept.ride(this.key); const [, mine] = this.pick.el.children as any as HTMLButtonElement[]; mine.disabled = !this.best; mine.title = ''; }
   }
 }

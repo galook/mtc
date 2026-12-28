@@ -86,12 +86,22 @@ export class View {
   /**
    * Draws everything there is once, also what is out of sight, comes only with rain or falls off in a crash. Otherwise its
    * shaders are built, and its shapes and textures loaded, when it first shows up in a ride, which then stands still for that long.
+   * On a first visit the shaders take many seconds. They are built side by side and beside the page: whatever is not ready is left
+   * out of a picture, and the next one is drawn when all that was asked for is there. `tell` hears how many are, and of how many.
    */
-  async warm(): Promise<void> {
+  async warm(tell: (done: number, of: number) => void): Promise<void> {
     const back: (() => void)[] = [], wet = WET.value; this.scene.traverse((o: any) => {
       if (o.isLight || (o.geometry && !o.geometry.attributes.position)) return; const { visible, frustumCulled, count } = o; o.visible = true; o.frustumCulled = false; if (o.isInstancedMesh && !count) o.count = 1; back.push(() => { o.visible = visible; o.frustumCulled = frustumCulled; if (o.isInstancedMesh) o.count = count; });
     });
-    try { WET.value = 1; this.scene.updateMatrixWorld(); /* the mirrors look where the bars are */ for (let i = 0; i < 5; i++) { this.next(); this.render(); if (i === 1) for (const f of back.splice(0)) f(); await this.drawn(); } /* building one step of the finishing marks the steps before it to be built again, so it takes a few pictures to settle */ } finally { for (const f of back) f(); WET.value = wet; }
+    const pipes = (this.r as any)._pipelines, get = pipes.getForRender, open: Promise<unknown>[] = []; let asked = 0, built = 0; pipes.getForRender = (o: unknown) => get.call(pipes, o, open); // given a list, three.js builds without waiting and puts there what to wait for
+    try {
+      WET.value = 1; this.scene.updateMatrixWorld(); /* the mirrors look where the bars are */
+      // building one step of the finishing marks the steps before it to be built again, so it takes a few pictures to settle. Three without anything new hold a look into the mirrors
+      for (let i = 0, calm = 0; calm < 5 && i < 30; i++) {
+        this.shade = new Shade(); /* or a shadow map drawn while things were missing would be kept */ this.next(); this.render(); const some = open.splice(0); asked += some.length;
+        if (some.length) { calm = 0; tell(built, asked); await Promise.all(some.map((p) => p.then(() => tell(++built, asked)))); } else if (++calm === 3) for (const f of back.splice(0)) f(); await this.drawn();
+      }
+    } finally { delete pipes.getForRender; for (const f of back) f(); WET.value = wet; }
   }
   /** Keep the shadow maps centred on the action. */
   follow(at: THREE.Vector3) { this.bike.copy(at); const s = this.air.sun; s.target.position.copy(at); s.position.copy(at).addScaledVector(this.air.dir, 400); this.air.sky.position.copy(this.cam.position); }
