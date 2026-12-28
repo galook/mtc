@@ -43,7 +43,7 @@ export class Simulation {
   bike!: Bike; surface: RoadSurface; line!: Line; auto!: Autopilot; corner; controls: Controls = { steer: 0, throttle: 0, brakeF: 0, brakeR: 0, hang: 0 };
   /** Takes effect at the next reset */ extent: Extent = 'bend'; /** Road sample where the ride counts as done */ finishIndex = 0; /** Seconds shown after that, while the bike is still up */ tail = 2.5;
   mode: Mode = 'auto'; input: PlayerInput = { steer: 0, throttle: 0, brake: 0, rear: 0, hang: 0 };
-  outcome: Outcome = 'riding'; cause = ''; down = false; time = 0; samples: Sample[] = []; startIndex = 0; crashAt = -1; /** When everything had come to rest after a fall, -1 until then */ settledAt = -1; private calm = 0; maxLean = 0; minGrip = 1; apexSpeed = 0;
+  outcome: Outcome = 'riding'; cause = ''; down = false; time = 0; samples: Sample[] = []; startIndex = 0; crashAt = -1; /** When everything had come to rest after a fall, -1 until then */ settledAt = -1; private calm = 0; private lying = 0; maxLean = 0; minGrip = 1; apexSpeed = 0;
   doll: Ragdoll | null = null; wreck: Wreck | null = null;
   /** Rails, stones and trees; without them the ground beside the road is empty */ solids: Solids | null = null; private barrier: Barrier | null = null;
   private acc = 0; private recAt = 0; private slipF = 0; private slipR = 0; private fired = 0; private prevLean = 0; private gustT = 0; private offT = 0; private reachedEnd = false; private slideSide = 0; private pull = 0; private move = { at: 0, rate: 0, push: 0, late: [] as number[] };
@@ -67,7 +67,7 @@ export class Simulation {
     this.startIndex = bi; const v0 = Math.min(L.v[bi], Math.sqrt(0.9 / Math.max(1e-5, ...Array.from(L.k.slice(bi, bi + clear), Math.abs)))); for (let i = bi; i < L.n; i++) { const m = Math.sqrt(v0 * v0 + 2 * 2.4 * (i - bi) * ds); if (m >= L.v[i]) break; L.v[i] = m; }
     const i = this.startIndex, l = this.line, z = this.surface.height(l.x[i], l.y[i]), r = this.road, pitch = Math.atan2(r.z[Math.min(r.n - 1, i + 2)] - r.z[Math.max(0, i - 2)], 4 * r.ds);
     b.reset(l.x[i], l.y[i], z, l.hdg[i], l.v[i], pitch); this.auto.reset(b); this.auto.at(i); if (this.mode === 'assist') Object.assign(this.auto.lean, { maxRate: HANDS.maxRate, quick: HANDS.quick }); this.surface.at(i);
-    this.outcome = 'riding'; this.cause = ''; this.down = false; this.doll = this.wreck = null; this.time = 0; this.samples = []; this.acc = this.recAt = this.slipF = this.slipR = this.fired = this.offT = 0; this.crashAt = this.settledAt = -1; this.calm = 0; this.maxLean = 0; this.minGrip = 1; this.reachedEnd = false; this.apexSpeed = l.v[this.corner.apex]; this.prevLean = 0; this.slideSide = this.pull = this.gustT = 0; this.move = { at: 0, rate: 0, push: 0, late: [] };
+    this.outcome = 'riding'; this.cause = ''; this.down = false; this.doll = this.wreck = null; this.time = 0; this.samples = []; this.acc = this.recAt = this.slipF = this.slipR = this.fired = this.offT = 0; this.crashAt = this.settledAt = -1; this.calm = this.lying = 0; this.maxLean = 0; this.minGrip = 1; this.reachedEnd = false; this.apexSpeed = l.v[this.corner.apex]; this.prevLean = 0; this.slideSide = this.pull = this.gustT = 0; this.move = { at: 0, rate: 0, push: 0, late: [] };
     this.controls = { steer: 0, throttle: 0, brakeF: 0, brakeR: 0, hang: 0 };
   }
   /** Ground height for things that have come off. Looks near the last answer first, and everywhere once that is off the road. */
@@ -167,10 +167,10 @@ export class Simulation {
     }
     this.prevLean = lean;
   }
-  /** After a fall: note when the rider, the bike and every loose part near them have lain still for a moment. Never sooner than a fall takes to watch, and not for ever if something keeps rolling downhill. */
+  /** After a fall: note when the rider, the bike and every loose part near them have lain still for a moment. Never sooner than a fall takes to watch, and never long after the bike and the rider lie still, even if a loose part keeps rolling downhill. */
   private settle(h: number) {
-    const b = this.bike, since = this.time - this.crashAt; this.calm = b.speed < 0.15 && Math.hypot(b.u[3], b.u[4], b.u[5]) < 0.3 && this.doll!.still > 0 && this.wreck!.calm([b.pos, this.doll!.x]) ? this.calm + h : 0;
-    if (this.settledAt < 0 && ((this.calm > 1.2 && since > 4.5) || since > 20)) this.settledAt = this.time;
+    const b = this.bike, since = this.time - this.crashAt, down = b.speed < 0.15 && Math.hypot(b.u[3], b.u[4], b.u[5]) < 0.3 && this.doll!.still > 0; this.lying = down ? this.lying + h : 0; this.calm = down && this.wreck!.calm([b.pos, this.doll!.x]) ? this.calm + h : 0;
+    if (this.settledAt < 0 && (((this.calm > 1.2 || this.lying > 3) && since > 4.5) || since > 20)) this.settledAt = this.time;
   }
   get finished() { return this.reachedEnd || this.down || this.outcome === 'stopped' || this.outcome === 'ran off the road'; }
 

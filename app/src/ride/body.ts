@@ -44,12 +44,14 @@ const STICKS: Stick[] = (() => {
 })();
 /** Pull every bone back to its length once. */
 function bones(x: Float64Array) { for (const [a, c, l, kind] of STICKS) { const p = a * 3, q = c * 3, dx = x[q] - x[p], dy = x[q + 1] - x[p + 1], dz = x[q + 2] - x[p + 2], d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6; if (kind && d >= l) continue; const k = ((d - l) / d) * 0.5; x[p] += dx * k; x[p + 1] += dy * k; x[p + 2] += dz * k; x[q] -= dx * k; x[q + 1] -= dy * k; x[q + 2] -= dz * k; } }
+/** A fallen rider sliding down a slope slower than this counts as lying still [m/s]. */
+const CREEP = 0.05;
 const RAD = [0.14, 0.13, 0.14, 0.09, 0.13, 0.08, 0.06, 0.05, 0.11, 0.075, 0.07, 0.08, 0.06, 0.05, 0.11, 0.075, 0.07];
 
 /** The rider after coming off: joints held by fixed-length bones, sliding on the road with cloth-on-asphalt friction. */
 export class Ragdoll {
   /** Things by the road that stop the rider too */ solids: Solids | null = null; private near = new Set<Solid>(); private at = [1e9, 1e9];
-  x: Float64Array; private o: Float64Array; private fix = new Float64Array(NJ * 3); private deep = new Float64Array(LIMITS); private acc = 0; /** Seconds since any part of the body last got anywhere: a tremble on the spot does not count. */ still = 0; private spot = new Float64Array(NJ * 3).fill(1e9); private sag = new Float64Array(NJ * 3);
+  x: Float64Array; private o: Float64Array; private fix = new Float64Array(NJ * 3); private deep = new Float64Array(LIMITS); private acc = 0; /** Seconds since any part of the body last got anywhere: a tremble on the spot does not count, nor does creeping down a slope. */ still = 0; private spot = new Float64Array(NJ * 3).fill(1e9); private sag = new Float64Array(NJ * 3);
   constructor(x: Float64Array, b: Bike, private height: (x: number, y: number) => number, thrown: boolean, private mu: number) {
     this.x = x; this.o = new Float64Array(x.length); const h = 0.002, u = b.u;
     for (let i = 0; i < NJ; i++) { const rx = x[i * 3] - b.pos[0], ry = x[i * 3 + 1] - b.pos[1], rz = x[i * 3 + 2] - b.pos[2]; let vx = u[0] + u[4] * rz - u[5] * ry, vy = u[1] + u[5] * rx - u[3] * rz, vz = u[2] + u[3] * ry - u[4] * rx; if (thrown) vz += 1.6 + rz; this.o[i * 3] = x[i * 3] - vx * h; this.o[i * 3 + 1] = x[i * 3 + 1] - vy * h; this.o[i * 3 + 2] = x[i * 3 + 2] - vz * h; }
@@ -76,6 +78,6 @@ export class Ragdoll {
     // A body lying down does not tremble: take out what is quicker than its slow sagging and sliding.
     let fast = 0, far = 0; for (let p = 0; p < NJ * 3; p += 3) { fast = Math.max(fast, Math.hypot(x[p] - o[p], x[p + 1] - o[p + 1], x[p + 2] - o[p + 2])); far = Math.max(far, Math.hypot(x[p] - this.spot[p], x[p + 1] - this.spot[p + 1], x[p + 2] - this.spot[p + 2])); }
     const calm = lying > 3 && fast < 1 * h, g = this.sag; for (let i = 0; i < NJ * 3; i++) { const v = x[i] - o[i]; g[i] += (v - g[i]) * 0.04; if (calm) o[i] += (v - g[i]) * 0.2; }
-    if (far > 0.03) { this.spot.set(x); this.still = 0; } else this.still += h;
+    if (far > 0.03 + CREEP * this.still) { this.spot.set(x); this.still = 0; } else this.still += h;
   }
 }

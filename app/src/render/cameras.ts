@@ -100,10 +100,10 @@ export class Cameras {
     const clear = (p: THREE.Vector3, h = 0.55) => { const g = this.height(p.x, p.y) + h; if (p.z < g) p.z = g; };
     // once bike and rider lie apart, turn and widen the picture so that it holds both; if it cannot, look at the one that is not behind the leaves
     const either = (wide: number) => {
-      if (!fall?.rider) return; const e0: P3 = [P.x, P.y, P.z], B: P3 = [b.x, b.y, b.z + 0.2], M: P3 = [fall.rider.x, fall.rider.y, fall.rider.z + 0.2], see = (p: P3) => this.shows(e0, p), bike = see(B), man = see(M);
+      if (!fall?.rider) return; const e0: P3 = [P.x, P.y, P.z], B: P3 = [b.x, b.y, b.z + 0.2], M: P3 = [fall.rider.x, fall.rider.y, fall.rider.z + 0.2], bike = this.shows(e0, B), J = rig.joints, s = this.sight, man = s ? [2, 4, 9, 15].reduce((v, j) => v + s.clear(e0, [J[j * 3], J[j * 3 + 1], J[j * 3 + 2]]), 0) / 4 : 1 /* chest, head and knees: a rail may hide the hips and nothing else */;
       const seen = this.pick ? man : bike; if (!this.init) this.pick = man > bike + 0.2 ? 1 : 0; else if (seen < 0.55 && Math.max(bike, man) > seen + 0.35) this.pick = 1 - this.pick;
-      // far apart, neither may be in sight from here: after a moment go over to the other one, and wait longer before each further try
-      this.blind = Math.max(bike, man) < 0.35 ? this.blind + dt : 0; if (this.blind > this.patience) { this.pick = 1 - this.pick; this.blind = 0; this.patience *= 2.5; } this.aim += (this.pick - this.aim) * e(2.5);
+      // far apart, neither may be in sight from here: after a moment go over to the other one, unless that is hidden even more, and wait longer before each further try
+      this.blind = Math.max(bike, man) < 0.35 ? this.blind + dt : 0; if (this.blind > this.patience && (this.pick ? bike >= man : man >= bike)) { this.pick = 1 - this.pick; this.blind = 0; this.patience *= 2.5; } this.aim += (this.pick - this.aim) * e(2.5);
       const q = this.fit(e0, B, M); this.two = q.need < (this.two ? wide * 1.12 : wide * 0.95) && Math.min(bike, man) > (this.two ? 0.5 : 0.65); this.both += ((this.two ? 1 : 0) - this.both) * e(2.5); const d = P.distanceTo(T), one = new THREE.Vector3(...B).lerp(new THREE.Vector3(...M), this.aim).sub(P).normalize(), w = this.wide;
       T.sub(P).divideScalar(d || 1).lerp(one.lerp(q.look, this.both).normalize(), w).normalize().multiplyScalar(d).add(P); const t = Math.tan(fov / 2 / DEG); fov = 2 * Math.atan(t + (Math.max(t, Math.min(q.need, wide * 1.12)) - t) * w * this.both) * DEG;
     };

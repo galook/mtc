@@ -7,7 +7,7 @@ const q = SCENES.find((s) => s.name === 'Furka Pass 1')!, s = ride(q), riding = 
 describe('things that do not shake stay steady on the screen', () => {
   // the camera ahead of the bike once moved from sample to sample, and shook at 120 pictures a second
   it.each(['front', 'tripod', 'wheel'])('in the %s shot of the replay', (shot) => {
-    let n = 0; for (const c of [q, SCENES.find((p) => p.name === 'Stelvio 2')!]) { const r = c === q ? s : ride(c); for (const pace of ['60', '120']) { const m = shake(c, r, 'replay', PACE[pace], riding, { shot }); if (!m.has('tank')) continue; for (const name of ['tank', 'mountains']) { const p = part(m, name); n += p.n; expect(p.back, `${name}, ${pace} a second`).toBeLessThan(0.05); expect(p.off, `${name}, ${pace} a second`).toBeLessThan(1); } } } expect(n).toBeGreaterThan(100);
+    let n = 0; for (const c of [q, SCENES.find((p) => p.name === 'Stelvio 3')!]) { const r = c === q ? s : ride(c); for (const pace of ['60', '120']) { const m = shake(c, r, 'replay', PACE[pace], riding, { shot }); if (!m.has('tank')) continue; for (const name of ['tank', 'mountains']) { const p = part(m, name); n += p.n; expect(p.back, `${name}, ${pace} a second`).toBeLessThan(0.05); expect(p.off, `${name}, ${pace} a second`).toBeLessThan(1); } } } expect(n).toBeGreaterThan(100);
   });
   // following with a lag that depended on the time between two pictures made the bike jump back and forth
   it.each(['chase', 'roadside', 'drone'] as const)('from %s, when pictures come at uneven times', (view) => { const p = part(shake(q, s, view, PACE.mixed, riding), 'tank'); expect(p.back).toBeLessThan(0.03); expect(p.off).toBeLessThan(0.8); });
