@@ -30,14 +30,19 @@ interface Top { i: number; j: number; h: number; sx: number; sy: number; c: numb
  * up to, highest cells first, the way water would run off. What stays free is a canopy too smooth
  * to show tops, and is filled with trees of the usual size.
  */
-export function findCrowns(g: Grid, height: Float32Array, ok: Uint8Array, least = 1.2): Crown[] {
+export const findCrowns = (g: Grid, height: Float32Array, ok: Uint8Array, least?: number) => finish(findingCrowns(g, height, ok, least));
+/** The result of work that comes in pieces, all in one go. */
+export function finish<T>(work: Generator<number, T>): T { for (;;) { const r = work.next(); if (r.done) return r.value; } }
+/** The same in pieces, because a big wood takes seconds: after each it says how much is done, from 0 to 1. */
+export function* findingCrowns(g: Grid, height: Float32Array, ok: Uint8Array, least = 1.2): Generator<number, Crown[]> {
   const { n, half } = g, s = (2 * half) / n, raw = height, X = (i: number) => -half + (i + 0.5) * s, Y = (j: number) => half - (j + 0.5) * s;
   let h = height; for (let p = 0; p < EVEN; p++) { const o = new Float32Array(n * n); for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) { const k = j * n + i; if (!ok[k] || raw[k] < least) continue; let a = 0, w = 0; for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) { const q = k + v * n + u, c = ok[q] ? (u ? 1 : 2) * (v ? 1 : 2) : 0; a += c * h[q]; w += c; } o[k] = a / w; } h = o; }
   const bins = Array.from({ length: 512 }, () => [] as number[]); for (let k = 0; k < h.length; k++) if (h[k] >= least) bins[Math.min(511, Math.floor(h[k] * 8))].push(k);
   const mine = new Int32Array(n * n).fill(-1), tops: Top[] = [], start = (k: number) => { const i = k % n, j = (k / n) | 0; let z = h[k]; for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) if (ok[k + v * n + u]) z = Math.max(z, raw[k + v * n + u]); mine[k] = tops.length; tops.push({ i, j, h: Math.min(z, h[k] * 1.25), sx: i, sy: j, c: 1 }); };
   const top = (k: number) => { const z = h[k], i = k % n, j = (k / n) | 0, R = Math.ceil(reach(z) / s), R2 = (reach(z) / s) ** 2; for (let v = -R; v <= R; v++) for (let u = -R; u <= R; u++) { if (u * u + v * v > R2 || i + u < 0 || j + v < 0 || i + u >= n || j + v >= n) continue; const q = k + v * n + u; if (h[q] > z || (h[q] === z && q < k)) return false; } return true; };
-  const free: number[] = [];
+  const free: number[] = [], all = bins.reduce((a, b) => a + b.length, 0); let did = 0;
   for (let b = 511; b >= 0; b--) for (const k of bins[b].sort((p, q) => h[q] - h[p] || p - q)) {
+    if (!(++did & 8191)) yield did / all;
     if (top(k)) { start(k); continue; } const i = k % n, j = (k / n) | 0; let best = -1, near = 1e9;
     for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) { const m = mine[k + v * n + u]; if (m < 0) continue; const t = tops[m], d = Math.hypot(i - t.i, j - t.j) * s; if (d < near && d <= widest(t.h) && h[k] > t.h * 0.25) { near = d; best = m; } }
     if (best < 0) { // a shoulder: lower than a top close by, though nothing between them is taken yet

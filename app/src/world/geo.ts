@@ -27,13 +27,13 @@ export class Dem {
   levels: { z: number; tiles: Map<string, Float32Array> }[] = []; readonly S = 512; bestRes = 99; /** Altitude of the local origin; heights are relative to it. */ base = 0;
   constructor(public f: Frame) {}
   /** Loads one level. `share` is how much of it exists, `lost` how many tiles there should be but did not arrive. */
-  async load(z: number, half: number): Promise<{ share: number; lost: number }> {
-    const { f, S } = this, a = f.px(-half, half, z, S), b = f.px(half, -half, z, S), tiles = new Map<string, Float32Array>(), jobs: (() => Promise<void>)[] = []; let lost = 0;
+  async load(z: number, half: number, got?: (done: number, of: number) => void): Promise<{ share: number; lost: number }> {
+    const { f, S } = this, a = f.px(-half, half, z, S), b = f.px(half, -half, z, S), tiles = new Map<string, Float32Array>(), jobs: (() => Promise<void>)[] = []; let lost = 0, n = 0;
     for (let x = Math.floor(a[0] / S); x <= Math.floor(b[0] / S); x++) for (let y = Math.floor(a[1] / S); y <= Math.floor(b[1] / S); y++) jobs.push(async () => {
-      const bm = await bitmap('dem', z, x, y).catch(() => { lost++; return null; }); if (!bm) return; const c = new OffscreenCanvas(S, S), g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(bm, 0, 0, S, S); const d = g.getImageData(0, 0, S, S).data, h = new Float32Array(S * S);
+      const bm = await bitmap('dem', z, x, y).catch(() => { lost++; return null; }); got?.(++n, jobs.length); if (!bm) return; const c = new OffscreenCanvas(S, S), g = c.getContext('2d', { willReadFrequently: true })!; g.drawImage(bm, 0, 0, S, S); const d = g.getImageData(0, 0, S, S).data, h = new Float32Array(S * S);
       for (let i = 0; i < h.length; i++) h[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768; tiles.set(`${x}/${y}`, h); bm.close();
     });
-    await pool(jobs); if (tiles.size) { this.levels.push({ z, tiles }); this.levels.sort((p, q) => q.z - p.z); this.bestRes = Math.min(this.bestRes, f.metresPerPx(z, S)); }
+    got?.(0, jobs.length); await pool(jobs); if (tiles.size) { this.levels.push({ z, tiles }); this.levels.sort((p, q) => q.z - p.z); this.bestRes = Math.min(this.bestRes, f.metresPerPx(z, S)); }
     return { share: tiles.size / jobs.length, lost };
   }
   private at(l: { tiles: Map<string, Float32Array> }, px: number, py: number): number { const S = this.S, x = Math.floor(px / S), y = Math.floor(py / S), t = l.tiles.get(`${x}/${y}`); return t ? t[(py - y * S) * S + (px - x * S)] : NaN; }
@@ -69,14 +69,14 @@ export async function pickImagery(f: Frame) {
 }
 export interface Ortho { canvas: OffscreenCanvas; half: number; res: number }
 /** Aerial photo of a square around the origin. */
-export async function ortho(f: Frame, src: string, max: number, half: number, target: number, limit = 4096): Promise<Ortho> {
+export async function ortho(f: Frame, src: string, max: number, half: number, target: number, limit = 4096, got?: (done: number, of: number) => void): Promise<Ortho> {
   if (half > 1000) limit = Math.min(limit, detail.photo); // far photos are only looked at; the near one also gives the road its width, so it keeps its detail
   let z = max; while (z > 3 && ((2 * half) / f.metresPerPx(z, 256) > limit || f.metresPerPx(z, 256) < target * 0.7)) z--;
   const a = f.px(-half, half, z, 256), b = f.px(half, -half, z, 256), w = Math.round(b[0] - a[0]), size = Math.min(limit, w), k = size / (b[0] - a[0]), canvas = new OffscreenCanvas(size, size), g = canvas.getContext('2d', { willReadFrequently: true })!; g.fillStyle = '#6b6f58'; g.fillRect(0, 0, size, size); g.imageSmoothingQuality = 'high';
-  const jobs: (() => Promise<void>)[] = []; let late = false;
-  for (let x = Math.floor(a[0] / 256); x <= Math.floor(b[0] / 256); x++) for (let y = Math.floor(a[1] / 256); y <= Math.floor(b[1] / 256); y++) jobs.push(async () => { if (late) return; const bm = await bitmap(src, z, x, y, PHOTO).catch(() => null); if (bm) { g.drawImage(bm, (x * 256 - a[0]) * k, (y * 256 - a[1]) * k, 256 * k + 0.6, 256 * k + 0.6); bm.close(); } });
+  const jobs: (() => Promise<void>)[] = []; let late = false, n = 0;
+  for (let x = Math.floor(a[0] / 256); x <= Math.floor(b[0] / 256); x++) for (let y = Math.floor(a[1] / 256); y <= Math.floor(b[1] / 256); y++) jobs.push(async () => { if (late) return; const bm = await bitmap(src, z, x, y, PHOTO).catch(() => null); if (bm) { g.drawImage(bm, (x * 256 - a[0]) * k, (y * 256 - a[1]) * k, 256 * k + 0.6, 256 * k + 0.6); bm.close(); } if (!late) got?.(++n, jobs.length); });
   // a slow photo service must not hold up the ride: after a while go on with what has arrived
-  await Promise.race([pool(jobs), new Promise((f) => setTimeout(f, 25000))]); late = true; return { canvas, half, res: (2 * half) / size };
+  got?.(0, jobs.length); await Promise.race([pool(jobs), new Promise((f) => setTimeout(f, 25000))]); late = true; return { canvas, half, res: (2 * half) / size };
 }
 
 export interface OsmWay { id: number; tags: Record<string, string>; pts: [number, number][]; nodes: number[] }
