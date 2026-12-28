@@ -17,10 +17,12 @@ Keys: W throttle, S brake, A and D left and right, or the arrow keys, Space rear
 
 They work by their place on the keyboard, so they lie under the same fingers on a Czech or French one. A tap is a little, holding on is more, and of two opposite keys the last one pressed counts.
 
-- "You, assisted": the rider balances and follows the road, A and D move the bike across it. A held key stops short of the edge, and moving across takes only the grip the bend leaves over.
-- "You, no help": A and D say how far to lean, letting go brings the bike upright, and nobody follows the road for you. The rider's arms still balance and countersteer, because on or off is too coarse for that. A key asks for about the lean the next stretch of road needs, on a straight only a little, and brakes less the further the bike leans. Thumbs and gamepads get all they ask for.
+- "You, assisted": the bike follows the road, A and D move it across. A held key stops short of the edge. Somebody still has to brake for the bends.
+- "You, no help": A and D turn, letting go brings the bike upright, and nobody follows the road for you. A key starts with about the turn the next stretch of road needs, on a straight only a little, and gives everything to whoever keeps holding it. Thumbs and gamepads get all they ask for at once.
 
-`src/app/keys.ts` is where keys become hands and feet, `HANDS` and the numbers below it in `src/sim.ts` are what the rider makes of them. `tools/keys.ts` rides every bend that way.
+A bike of your own rides like one in a game, in both of these: it never has to be balanced, it does not tip over its front wheel, and its tyres have 1.4 times the grip (`src/physics/steady.ts`). S held at a standstill rolls it backwards. It survives the grass and brushing along a rail, and falls when it runs into something hard. A ride that left the road goes on, but its time does not count. The computer's ride and the ghost have none of this: there the rider balances the bike through the bars, with the grip the road really has. So your times can beat the computer's.
+
+`src/app/keys.ts` is where keys become hands and feet. `tools/keys.ts` rides every bend that way.
 
 On a phone: the left thumb steers, the right thumb pushes up for throttle and down to brake, and a button works the rear brake. Settings has "This device" at the end, with tilt steering and the picture detail. Phones start with the light set of textures; `?detail=full` or `?detail=light` in the address asks for one.
 

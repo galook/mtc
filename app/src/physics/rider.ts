@@ -41,14 +41,6 @@ function gains(v: number, TABLE: number[][]): [number, number, number] {
   const a = TABLE[i], b = TABLE[i + 1], t = clamp((v - a[0]) / (b[0] - a[0]), 0, 1);
   return [a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, a[3] + (b[3] - a[3]) * t];
 }
-
-/** Tightest circle [m] a full push on the controls asks for. Below it the bike would fall into the bend at walking pace. */
-const TIGHT = 5;
-/** The lean [rad] a full push on the controls asks for: what the surface holds with a little to spare, less at speed, where bumps take more of the grip, and at walking pace no tighter than a bike can turn. `most` is the lean the rider is willing to use [degrees]. */
-export function fullLean(v: number, mu: number, most: number, g = 9.81): number {
-  return Math.min((most * 0.94 * Math.PI) / 180, Math.atan(0.62 * mu * (1 - 0.012 * clamp(v - 14, 0, 30))), Math.atan((v * v) / (g * TIGHT)));
-}
-
 /** Lean needed for a given lateral acceleration, including the tyre-width correction (Cossalter). */
 export function leanFor(latAcc: number, cgHeight: number, crown = 0.076, g = 9.81): number {
   const a = Math.atan(latAcc / g);

@@ -1,6 +1,7 @@
 import { Keys } from '../src/app/keys';
-import type { Conditions } from '../src/physics/conditions';
-import type { Mode, Simulation } from '../src/sim';
+import { defaults, type Conditions } from '../src/physics/conditions';
+import { Simulation, type Mode } from '../src/sim';
+import { bend } from './bend';
 import { sim } from './roads';
 
 /** A keyboard for tests: hold(code, true) presses a key, and stays down until told otherwise. */
@@ -39,6 +40,11 @@ export function personRide(i: number, back: boolean, o: { c?: Partial<Conditions
   return s;
 }
 
+/** On level asphalt that bends so little that it is as good as straight, at a speed [km/h]. Here there is a lane to follow. */
+export function laneRide(mode: Mode, kmh: number, secs: number, keys: (t: number) => string[], each?: (s: Simulation) => void) {
+  const { road, at } = bend(40000, 0.2, true, 0, 6), s = new Simulation(road, () => 0, { ...defaults(), roughness: 0 }, at); s.mode = mode; s.reset(); const b = s.bike, L = s.line, i = s.startIndex, { hold, step } = keyboard(s); b.reset(L.x[i], L.y[i], s.surface.height(L.x[i], L.y[i]), L.hdg[i], kmh / 3.6); let was: string[] = [];
+  while (s.time < secs && !s.down) { const now = keys(s.time); for (const c of was) if (!now.includes(c)) hold(c, false); for (const c of now) hold(c, true); was = now; step(); each?.(s); } return s;
+}
 /** On level asphalt without edges, at a speed [km/h]: presses what `keys` says, which gets the time and gives codes. */
 export function flatRide(mode: Mode, kmh: number, secs: number, keys: (t: number) => string[], each?: (s: Simulation) => void) {
   const s = sim(0, false, { roughness: 0 }); (s.surface as any).height = () => 0; (s.surface as any).materialAt = () => 'sma'; s.mode = mode; s.reset(); s.line.k.fill(0); const b = s.bike, { hold, step } = keyboard(s); b.reset(b.pos[0], b.pos[1], 0, 0, kmh / 3.6); let was: string[] = [];

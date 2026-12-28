@@ -155,7 +155,7 @@ async function begin(keep = false) {
 const rides = new Rides(); let extent: Extent = 'road', have = '', waiting = false;
 function start(at: number, keep: boolean) {
   if (before) setCam(before); if (!busy && !keep && sharp.jump(performance.now())) fit();
-  rig.setup(applyConditions(c)); T = at; fx.clear(); lastFx = null; playing = true; hint.hidden = !live; hint.textContent = mode === 'assist' ? 'The rider balances and follows the road. W throttle, S brake, A and D move across the lane.' : 'Hold A or D to lean into a bend, let go to come upright. Nobody follows the road for you. W throttle, S brake, Space rear brake, Q and E hang off.'; time.max = String(end()); icons(); report(); if (!keep) cams?.cut();
+  rig.setup(applyConditions(c)); T = at; fx.clear(); lastFx = null; playing = true; hint.hidden = !live; hint.textContent = mode === 'assist' ? 'The bike follows the road. W throttle, S brake, A and D move across the lane.' : 'Hold A or D to turn, longer for more, let go to come upright. Nobody follows the road for you. W throttle, S brake, Space rear brake, Q and E hang off.'; time.max = String(end()); icons(); report(); if (!keep) cams?.cut();
   coach.begin(sim!, mode, place!, flip);
   if (live) hint.hidden = true; // the card before the ride shows the keys
   touch.begin(sim!.input, mode); // after the coach: by touch the hint says how to set off
