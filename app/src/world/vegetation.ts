@@ -1,5 +1,7 @@
+import { shown } from '../app/dom';
+import type { Tell } from '../progress';
 import { loadCanopy, type Canopy } from './canopy';
-import { fillRings, findCrowns, grow, usual, widest, type Crown, type Grid } from './crowns';
+import { fillRings, findingCrowns, finish, grow, usual, widest, type Crown, type Grid } from './crowns';
 import type { Ortho, Osm, OsmArea, OsmTree } from './geo';
 import { gardens, shrubby } from './gardens';
 import type { Ground } from './ground';
@@ -45,7 +47,9 @@ export function growth(g: Grid, areas: OsmArea[], lat: number, altitude: number,
 }
 
 /** Trees and bushes that a survey or the map shows. Only where there is no survey are any guessed, and then never in a town. */
-export function layPlants(s: Site): Plant[] {
+export const layPlants = (s: Site) => finish(layingPlants(s));
+/** The same in pieces: after each it says how much is done, from 0 to 1. */
+export function* layingPlants(s: Site): Generator<number, Plant[]> {
   const { half, osm, survey } = s, g: Grid = { n: survey?.n ?? Math.round(half * 4), half }, { n } = g, R = rng(77), k = n / (2 * half), cell = (x: number, y: number) => { const i = Math.floor((x + half) * k), j = Math.floor((half - y) * k); return i < 0 || j < 0 || i >= n || j >= n ? -1 : j * n + i; };
   const { built, wood, kindAt } = growth(g, osm.areas, s.lat, s.altitude, R);
   const fits = (x: number, y: number, need: number) => { const c = cell(x, y); return c >= 0 && !built[c] && s.clear(x, y) >= need; };
@@ -67,7 +71,7 @@ export function layPlants(s: Site): Plant[] {
     const tall3 = new Uint8Array(n * n), none = new Uint8Array(n * n), city = built.reduce((a, b) => a + b, 0) > CITY * n * n, high3 = (c: number) => h[c] >= 3 && h[c] <= 62 && !wall[c] && wood[c] !== SCRUB; for (const a of osm.areas) if (noWood(a.tags)) fillRings(g, none, [...a.outer, ...a.inner], 1);
     for (let c = 0; c < ok.length; c++) if (ok[c] && high3(c)) tall3[c] = 1; const forest = woodland(g, tall3);
     for (let c = 0; c < forest.length; c++) { if (!forest[c]) continue; if (!wood[c] && (city || none[c] || s.town?.(-half + ((c % n) + 0.5) / k, half - (((c / n) | 0) + 0.5) / k))) { forest[c] = 0; continue; } if (!wood[c]) wood[c] = WOOD; /* crowns in the shade of others do not look green */ if (green && !ok[c] && high3(c)) ok[c] = tall3[c] = 1; }
-    const top10 = tops(g, h, tall3), inWood = (x: number, y: number) => { const c = cell(x, y); return c >= 0 && !!forest[c]; }, crowns = findCrowns(g, h, ok), owner = new Map<number, OsmTree[]>(), alone: OsmTree[] = [], near = new Map<number, number[]>(), key = (x: number, y: number) => Math.floor((x + half) / 10) * 1000 + Math.floor((y + half) / 10);
+    const top10 = tops(g, h, tall3), inWood = (x: number, y: number) => { const c = cell(x, y); return c >= 0 && !!forest[c]; }, crowns = yield* findingCrowns(g, h, ok), owner = new Map<number, OsmTree[]>(), alone: OsmTree[] = [], near = new Map<number, number[]>(), key = (x: number, y: number) => Math.floor((x + half) / 10) * 1000 + Math.floor((y + half) / 10);
     crowns.forEach((c, i) => { const q = key(c.x, c.y); (near.get(q) ?? near.set(q, []).get(q)!).push(i); });
     for (const t of mapped) { let best = -1, bd = 1e9; for (let a = -10; a <= 10; a += 10) for (let b = -10; b <= 10; b += 10) for (const i of near.get(key(t.x + a, t.y + b)) ?? []) { const c = crowns[i], d = Math.hypot(c.x - t.x, c.y - t.y); if (c.h >= 2 && d < Math.max(2.5, c.r + 0.7) && d - c.r * 0.5 < bd) { bd = d - c.r * 0.5; best = i; } } if (best < 0) alone.push(t); else (owner.get(best) ?? owner.set(best, []).get(best)!).push(t); }
     const top = (x: number, y: number) => { let z = 0; for (let v = -1.5; v <= 1.5; v += 0.5) for (let u = -1.5; u <= 1.5; u += 0.5) { const c = cell(x + u, y + v); if (c >= 0 && ok[c]) z = Math.max(z, h[c]); } return z; };
@@ -102,12 +106,17 @@ export function layPlants(s: Site): Plant[] {
 export function photoOf(o: Ortho, N = 1120): (x: number, y: number) => [number, number, number] {
   const small = new OffscreenCanvas(N, N), g = small.getContext('2d', { willReadFrequently: true })!, half = o.half; g.imageSmoothingQuality = 'high'; g.drawImage(o.canvas, 0, 0, N, N); const px = g.getImageData(0, 0, N, N).data; return (x, y) => { const u = Math.max(0, Math.min(N - 1, (((x + half) * N) / (2 * half)) | 0)), v = Math.max(0, Math.min(N - 1, (((half - y) * N) / (2 * half)) | 0)), i = (v * N + u) * 4; return [px[i], px[i + 1], px[i + 2]]; };
 }
+/** Share of the work that goes into finding the crowns. The rest places them. */
+const FINDING = 0.9;
+/** Hectares of anything that grows or stands, which is what the work depends on. Bare land takes as long as six of them. */
+const grown = (c: Canopy) => { let n = 0; for (let i = 0; i < c.h.length; i++) if (c.h[i] >= 1.2) n++; return 6 + (n * (2 * c.half / c.n) ** 2) / 1e4; };
 /** Where trees and bushes stand: measured where a survey answers, otherwise from the map. */
-export async function placePlants(place: Place, gr: Ground, seen?: Canopy | null, photo?: Site['photo'], town?: Site['town'], paved?: Site['paved']): Promise<Vegetation> {
+export async function placePlants(place: Place, gr: Ground, seen?: Canopy | null, photo?: Site['photo'], town?: Site['town'], paved?: Site['paved'], tell: Tell = () => {}): Promise<Vegetation> {
   const half = NEAR, road = place.road, look = photo ?? photoOf(place.near);
-  const survey = seen === undefined ? await loadCanopy(place.frame, half) : seen, plants = layPlants({
+  const survey = seen === undefined ? await loadCanopy(place.frame, half) : seen, much = survey ? grown(survey) : 6, work = layingPlants({
     half, lat: place.frame.lat, altitude: place.altitude, osm: place.osm, survey, clear: (x, y) => Math.min(gr.edge(x, y)?.e ?? 99, gr.sideEdge(x, y)),
     away: (x, y) => { let b = 1e9; for (let i = 0; i < road.n; i += 8) b = Math.min(b, Math.hypot(x - road.x[i], y - road.y[i])); return b; },
     photo: look, blurred: place.near.res > 1.2, town, paved,
-  }); return { plants, credit: survey?.credit ?? '' };
+  }); tell('trees', 0, much);
+  for (let last = performance.now(); ; ) { const r = work.next(); if (r.done) return { plants: r.value, credit: survey?.credit ?? '' }; if (performance.now() - last < 120) continue; tell('trees', FINDING * r.value * much, much); await shown(); last = performance.now(); }
 }

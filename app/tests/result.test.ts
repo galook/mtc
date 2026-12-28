@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { fullTime } from '../src/app/layout';
+import { along, fullTime } from '../src/app/layout';
+import { numbers } from '../src/app/result';
 import { overRoad } from '../src/app/results';
 import { figures, toRun, verdict } from '../src/app/telemetry';
 import { defaults } from '../src/physics/conditions';
@@ -22,6 +23,14 @@ describe('what the screen says about a ride', () => {
   it('gives the outcome and its cause once a ride is over', () => {
     expect(verdict(good.run())).toMatchObject({ title: 'Made it round', bad: false }); expect(verdict(good.run()).cause).toMatch(/grip/);
     const v = verdict(bad.run()); expect(v.bad).toBe(true); expect(v.title).not.toMatch(/made it/i); expect(v.cause).not.toBe('');
+  });
+  it('has no numbers for a bend that was never reached, and all of them after a good ride', () => {
+    const fall = ride(70, 'road'), n = fall.run(30); n.bend = good.run().bend; expect(numbers(n)).toEqual([]); // fell on the way there
+    expect(numbers(good.run())).toEqual(figures(good.run())); expect(numbers(bad.run()).map((f) => f[0])).not.toContain('Time in the bend');
+  });
+  it('fills the bar of a ride by hand with the road behind it, not with time', () => {
+    const { sim } = good, part = (n: number) => along({ samples: sim.samples.slice(0, n), road: sim.road, startIndex: sim.startIndex, finishIndex: sim.finishIndex });
+    expect(part(0)).toBe(0); expect(part(1)).toBeLessThan(0.02); const half = part(sim.samples.length >> 1); expect(half).toBeGreaterThan(0.1); expect(half).toBeLessThan(0.95); expect(part(sim.samples.length)).toBe(1);
   });
   it('keeps the figures neutral while a ride is being watched', () => {
     const before = figures(bad.run(30), false), after = figures(bad.run()); expect(before.map((f) => f[1])).toContain('–');

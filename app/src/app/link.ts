@@ -76,7 +76,7 @@ export const linkedConditions = (l: Linked, { surface, traffic }: FromMap): Cond
 
 /** Keeps the address in step with the settings, so a reload or a copied address brings them back. `link` answers null while there is no ride. */
 export function keepAddress(link: () => string | null): () => void {
-  let timer = 0; const write = () => { const l = link(); if (l !== null && location.hash !== `#${l}`) history.replaceState(null, '', `#${l}`); }, soon = () => { clearTimeout(timer); timer = window.setTimeout(write, 300); };
+  let timer = 0; const write = () => { const l = link(); if (l !== null && location.hash !== `#${l}`) history.replaceState(history.state, '', `#${l}`); }, soon = () => { clearTimeout(timer); timer = window.setTimeout(write, 300); };
   // every setting is changed by one of these, wherever its control lives
   for (const e of ['input', 'change', 'click', 'keyup']) addEventListener(e, soon); return write;
 }

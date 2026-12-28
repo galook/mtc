@@ -37,9 +37,12 @@ export function fullTime(sim: Simulation): number {
   for (let i = sim.startIndex; i < stop; i++) t += ds / Math.max(2, v[i]); return t;
 }
 
+/** How far a ride by hand has come, from 0 to 1. Nobody knows how long it will take, only how much road is left. */
+export function along(sim: Pick<Simulation, 'samples' | 'road' | 'startIndex' | 'finishIndex'>): number { const { ds } = sim.road, a = sim.startIndex * ds, s = sim.samples.at(-1)?.s ?? a; return Math.max(0, Math.min(1, (s - a) / Math.max(1, sim.finishIndex * ds - a))); }
+
 interface Parts { ride: HTMLElement; canvas: HTMLElement; hud: HTMLElement; hint: HTMLElement; dock: HTMLElement; credit: HTMLElement; time: HTMLInputElement; settings: HTMLElement; data: Telemetry; card: ResultCard; toMap: () => void; /** Hide everything, or bring it back */ hide: () => void }
 /** What the ride looks like at this moment. */
-export interface Now { playing: boolean; live: boolean; t: number; sim: Simulation }
+export interface Now { playing: boolean; live: boolean; /** ridden by the user, now or in the ride being replayed */ mine: boolean; t: number; sim: Simulation }
 
 /**
  * Everything around the 3D view: two drawers, the controls that step back while a ride plays, and
@@ -92,13 +95,13 @@ export class RideScreen {
   private dismiss() { this.closed = true; if (this.p.card.el.contains(document.activeElement)) this.p.canvas.focus(); }
 
   /** Called once per frame, after the ride has been drawn. */
-  update({ playing, live, t, sim }: Now) {
+  update({ playing, live, mine, t, sim }: Now) {
     const { ride, time, data, card } = this.p, now = performance.now(), end = sim.samples.at(-1)?.t ?? 0; if (now - this.ran > AWAY) this.woke = now; this.ran = now;
     if (sim.samples !== this.samples) { this.samples = sim.samples; this.ended = false; this.shown = 0; this.full = live ? 0 : fullTime(sim); }
     const held = time.matches(':active'), done = !live && end > 0 && t >= end - 0.02; if (done && !held) this.ended = true; if (!done) this.closed = false;
     this.shown = this.ended || data.isWhole ? Infinity : Math.max(this.shown, t); data.reveal(t, this.ended);
-    const span = this.ended ? end : Math.max(end, this.full); time.max = String(span); time.style.setProperty('--f', `${(t / Math.max(0.1, span)) * 100}%`);
-    const show = done && !held && !this.closed; if (show === card.el.hidden) { if (show && data.current) card.show(data.current); else card.hide(); }
+    const span = this.ended ? end : Math.max(end, this.full); time.max = String(span); time.style.setProperty('--f', `${(mine && live ? along(sim) : t / Math.max(0.1, span)) * 100}%`);
+    const show = done && !held && !this.closed; if (show === card.el.hidden) { if (show && data.current) card.show(data.current, mine); else card.hide(); }
 
     const bare = ride.classList.contains('bare'), on = document.activeElement, busy = this.over.contains(on) && !card.el.contains(on) && on!.matches(':focus-visible');
     const stay = busy || (!playing && !bare) || !!this.over.querySelector('.pop:not([hidden])') || !!this.over.querySelector('.dock:hover, .top button:hover'); this.stage.classList.toggle('away', !stay && now - this.woke > REST);

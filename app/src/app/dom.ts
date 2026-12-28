@@ -18,3 +18,5 @@ export function segmented<T extends string>(label: string, opts: [T, string][], 
   const el = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': label }), set = (v: T) => { for (const b of el.children as any) b.setAttribute('aria-checked', String(b.dataset.v === v)); };
   for (const [v, t] of opts) { const b = h('button', { type: 'button', role: 'radio', onclick: () => { set(v); on(v); } }, t); b.dataset.v = v; el.append(b); } set(value); return { el, set };
 }
+/** Lets the page draw what was just changed before it is kept busy again. A page nobody sees draws nothing, so it does not wait for that. */
+export const shown = () => new Promise<void>((r) => { if (document.hidden) { setTimeout(r); return; } const late = setTimeout(r, 100); requestAnimationFrame(() => setTimeout(() => { clearTimeout(late); r(); })); });

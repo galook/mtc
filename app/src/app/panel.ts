@@ -26,21 +26,28 @@ const S: Record<string, Slider[]> = {
 const SCENES: [string, Partial<Conditions>][] = [
   ['Dry summer day', {}], ['Cold rain', { water: 0.8, airT: 7, roadT: 8, tyreT: 18, windSpeed: 22, gust: 0.4, hour: 16, month: 10 }], ['Foggy dawn', { fog: 0.45, water: 0.1, airT: 6, tyreT: 12, hour: 7, month: 9 }], ['Evening light', { hour: 20.1, month: 7, tyreT: 50 }], ['Storm wind', { windSpeed: 75, gust: 0.7 }], ['Two-up load', { riderMass: 85, luggage: 60, maxLean: 32 }],
 ];
+/** What choosing a scene leaves alone, because it belongs to the road or was set on purpose. */
+const KEPT = ['surface', 'traffic', 'patches', 'cornerSpeed', 'bankScale'] as const;
+const kept = (c: Conditions) => Object.fromEntries(KEPT.map((k) => [k, c[k]])) as Partial<Conditions>;
+/** Which scene the conditions are, if none of its numbers has been changed since. */
+export const sceneOf = (c: Conditions): string | null => SCENES.find(([, o]) => { const all: Conditions = { ...defaults(), ...kept(c), ...o }; return (Object.keys(all) as (keyof Conditions)[]).every((k) => all[k] === c[k]); })?.[0] ?? null;
 export const PAINTS: [string, string][] = [['Red', '#a3130f'], ['White', '#c9c9c4'], ['Blue', '#0f3f86'], ['Sand', '#8c7a55'], ['Black', '#0d0d0f'], ['Green', '#25392a']];
 
 /** Everything the user can change. Each control tells the app whether it affects the picture, the ride or both. */
 export class Panel {
-  el = h('aside', { class: 'panel left', 'aria-label': 'Conditions' }); private sync: (() => void)[] = []; private patches = h('div', { class: 'patches' }); private facts = h('div'); private title = h('h2'); private sub = h('p', { class: 'note' }); bend: () => { length: number } = () => ({ length: 40 });
-  constructor(public c: Conditions, private on: (w: Change) => void, act: { map: () => void; flip: () => void; paint: (hex: string) => void }) {
+  el = h('aside', { class: 'panel left', 'aria-label': 'Conditions' }); private sync: (() => void)[] = []; private patches = h('div', { class: 'patches' }); private scenes: HTMLElement; private facts = h('div'); private title = h('h2'); private sub = h('p', { class: 'note' }); bend: () => { length: number } = () => ({ length: 40 });
+  private on: (w: Change) => void;
+  constructor(public c: Conditions, on: (w: Change) => void, act: { map: () => void; flip: () => void; paint: (hex: string) => void }) {
+    this.on = (w) => { this.mark(); on(w); };
     const slider = (d: Slider) => { const out = h('output'), i = h('input', { type: 'range', min: String(d.min), max: String(d.max), step: String(d.step), 'aria-label': d.label }), set = () => { const v = this.c[d.key] as number; i.value = String(v); out.textContent = d.show(v); i.setAttribute('aria-valuetext', d.show(v)); i.style.setProperty('--f', `${((v - d.min) / (d.max - d.min)) * 100}%`); }; i.addEventListener('input', () => { (this.c as any)[d.key] = Number(i.value); set(); this.on(d.look ? (d.ride === false ? 'look' : 'both') : 'ride'); }); this.sync.push(set); return h('label', { class: 'row' }, h('span', {}, d.label, how(d.how)), out, i); };
     const pick = (label: string, key: keyof Conditions, opts: [string, string][], w: Change, src?: (v: string) => How) => { const i = h('select', { 'aria-label': label, onchange: () => { (this.c as any)[key] = i.value; set(); this.on(w); } }, ...opts.map(([v, t]) => h('option', { value: v }, t))), mark = h('span'), set = () => { i.value = String(this.c[key]); mark.replaceChildren(how(src ? src(i.value) : 'estimated')); }; this.sync.push(set); return h('label', { class: 'row pick' }, h('span', {}, label, mark), i); };
     const check = (label: string, key: 'abs' | 'tc') => { const i = h('input', { type: 'checkbox', onchange: () => { this.c[key] = i.checked; this.on('ride'); } }); this.sync.push(() => (i.checked = this.c[key])); return h('label', { class: 'check' }, i, label); };
     const group = (t: string, open: boolean, ...k: Node[]) => h('details', { open }, h('summary', {}, t), h('div', { class: 'body' }, ...k));
     // speed: the rider's own choice or a fixed number
-    const spd = h('input', { type: 'range', min: '15', max: '130', step: '1', 'aria-label': 'Speed in the bend' }), spo = h('output'), auto = h('input', { type: 'checkbox' }), setSpd = () => { auto.checked = !this.c.cornerSpeed; spd.disabled = auto.checked; if (this.c.cornerSpeed) spd.value = String(this.c.cornerSpeed); spo.textContent = this.c.cornerSpeed ? `${this.c.cornerSpeed} km/h` : 'rider decides'; spd.style.setProperty('--f', auto.checked ? '0%' : `${((Number(spd.value) - 15) / 115) * 100}%`); };
+    const spd = h('input', { type: 'range', min: '15', max: '130', step: '1', 'aria-label': 'Speed in the bend' }), spo = h('output'), auto = h('input', { type: 'checkbox' }), setSpd = () => { auto.checked = !this.c.cornerSpeed; spd.classList.toggle('idle', auto.checked); if (this.c.cornerSpeed) spd.value = String(this.c.cornerSpeed); spo.textContent = this.c.cornerSpeed ? `${this.c.cornerSpeed} km/h` : 'rider decides'; spd.style.setProperty('--f', auto.checked ? '0%' : `${((Number(spd.value) - 15) / 115) * 100}%`); };
     spd.addEventListener('input', () => { this.c.cornerSpeed = Number(spd.value); setSpd(); this.on('ride'); }); auto.addEventListener('change', () => { this.c.cornerSpeed = auto.checked ? 0 : Number(spd.value); setSpd(); this.on('ride'); }); this.sync.push(setSpd);
     const speed = h('div', { class: 'speed' }, h('label', { class: 'row' }, h('span', {}, 'Speed in the bend'), spo, spd), h('label', { class: 'check' }, auto, 'Let the rider choose for the conditions'));
-    const scenes = h('div', { class: 'chips' }, ...SCENES.map(([t, o]) => h('button', { type: 'button', onclick: () => { const k = this.c, d = defaults(); Object.assign(k, d, { surface: k.surface, traffic: k.traffic, patches: k.patches, cornerSpeed: k.cornerSpeed, bankScale: k.bankScale }, o); this.refresh(); this.on('both'); } }, t)));
+    const scenes = h('div', { class: 'chips' }, ...SCENES.map(([t, o]) => h('button', { type: 'button', onclick: () => { Object.assign(this.c, defaults(), kept(this.c), o); this.refresh(); this.on('both'); } }, t))); this.scenes = scenes;
     const swatches = h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': 'Paint' }, ...PAINTS.map(([n, x], i) => { const b = h('button', { type: 'button', role: 'radio', 'aria-checked': String(i === 0), 'aria-label': n, title: n, onclick: () => { for (const q of swatches.children as any) q.setAttribute('aria-checked', 'false'); b.setAttribute('aria-checked', 'true'); act.paint(x); } }); b.style.background = x; return b; }));
     const factRows = (l: { label: string; value: string; how: How }[]) => h('dl', {}, ...l.flatMap((f) => [h('dt', {}, f.label, how(f.how)), h('dd', {}, f.value)]));
     const mats = (Object.keys(MATERIALS) as Material[]).filter((m) => !['grass', 'paint', 'oil'].includes(m)).map((m) => [m, MATERIALS[m].label] as [string, string]);
@@ -55,7 +62,8 @@ export class Panel {
     this.factRows = factRows; this.refresh();
   }
   private factRows: (l: { label: string; value: string; how: How }[]) => HTMLElement;
-  refresh() { this.sync.forEach((f) => f()); this.drawPatches(); }
+  refresh() { this.sync.forEach((f) => f()); this.mark(); this.drawPatches(); }
+  private mark() { const now = sceneOf(this.c); for (const b of this.scenes.children) b.setAttribute('aria-pressed', String(b.textContent === now)); }
   place(p: Place, turn: string) { this.title.textContent = p.name; this.sub.textContent = turn; this.facts.replaceChildren(this.factRows(p.facts), ...p.credit.map((t) => h('p', { class: 'note' }, t))); }
   drawPatches() {
     const row = (p: Patch, i: number) => { const L = this.bend().length, one = (label: string, key: 's' | 'd' | 'length' | 'width', a: number, b: number, st: number, f: (v: number) => string) => { const o = h('output', {}, f(p[key])), r = h('input', { type: 'range', min: String(a), max: String(b), step: String(st), value: String(p[key]), 'aria-label': label }), fill = () => r.style.setProperty('--f', `${((Number(r.value) - a) / (b - a)) * 100}%`); fill(); r.addEventListener('input', () => { p[key] = Number(r.value); o.textContent = f(p[key]); fill(); this.on('both'); }); return h('label', { class: 'row' }, h('span', {}, label), o, r); };

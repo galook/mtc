@@ -71,6 +71,10 @@ describe('map services in trouble', () => {
     const a = await real(html, () => new Response('{"features":[]}')); expect((await a.get('/geo/search?q=abc')).text).toBe('{"features":[]}');
     const b = await real(() => new Response('', { status: 500 }), () => new Response('{"tiles":["https://tiles.openfreemap.org/a/{z}/{x}/{y}.pbf"]}'), () => new Response(Buffer.from([0x1a, 1, 0]))); expect((await b.get('/geo/tile/vec/14/1/1')).code).toBe(200);
   });
+  it('asks for places close to the map first, and passes on nothing but whole degrees', async () => {
+    const urls: string[] = [], { get } = await real((u) => { urls.push(u); return new Response('{"features":[]}'); }); for (const near of ['', '&near=47,10', '&near=-47,170', '&near=47.1234,10', '&near=1%26limit=99,2']) expect((await get(`/geo/search?q=stelvio${near}`)).code).toBe(200);
+    expect(urls.map((u) => /&lat=.*?&zoom/.exec(u)?.[0])).toEqual([undefined, '&lat=47&lon=10&zoom', '&lat=-47&lon=170&zoom']); // the last two ask the same as the first, which is already known
+  });
   it('does not keep tree heights that were cut short, and works them out once for everyone', async () => {
     let n = 0; const dir = await folder(), h: Heights = { id: 'x', credit: 'y', data: new Uint8Array(16 * 16 * 2), green: null }, get = await start(canopyHandler(dir, async () => { n++; await wait(20); return h; })), Q = '/canopy?lat=46&lon=8&half=100&n=16'; expect((await Promise.all([get(Q), get(Q)])).map((r) => r.code)).toEqual([200, 200]); await get(Q); expect(n).toBe(1);
     const [f] = await readdir(join(dir, 'canopy')); await writeFile(join(dir, 'canopy', f), '{"n":16}\nshort'); expect((await get(Q)).text.length).toBeGreaterThan(512); expect(n).toBe(2);
