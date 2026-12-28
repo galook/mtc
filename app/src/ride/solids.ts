@@ -34,11 +34,13 @@ export function touching(set: Iterable<Solid>, x: number, y: number, z: number, 
 const TYRES: [number, [number, number, number]][] = [[L.fork, [1.78, 0, 0.32]], [L.swing, [-0.28, 0, 0.31]]];
 /** Pushes the bike off the solids it runs into. Works as an extra force in the bike's own equations of motion. */
 export class Barrier {
-  hits: Knock[] = []; private set = new Set<Solid>(); private at = [1e9, 1e9];
-  constructor(private solids: Solids) {}
+  hits: Knock[] = []; /** How hard a player's bike is being pushed away right now [m/s2], and by what */ shove = 0; by: Solid['what'] = 'guardrail'; private set = new Set<Solid>(); private at = [1e9, 1e9];
+  /** `firm`: a player's bike cannot be squeezed past anything, however gently it is ridden into it; it slides along. */
+  constructor(private solids: Solids, private firm = false) {}
   get force() { return this.hits.reduce((a, h) => Math.max(a, h.force), 0); }
   push = (b: Bike) => {
-    this.hits.length = 0; const c = b.pos; if (Math.hypot(c[0] - this.at[0], c[1] - this.at[1]) > 1) { this.solids.near(c[0], c[1], this.set); this.at = [c[0], c[1]]; } if (!this.set.size) return;
+    this.hits.length = this.shove = 0; const c = b.pos; if (Math.hypot(c[0] - this.at[0], c[1] - this.at[1]) > 1) { this.solids.near(c[0], c[1], this.set); this.at = [c[0], c[1]]; } if (!this.set.size) return;
+    if (this.firm && b.riderOn) this.hold(b);
     let worst = 0, nx = 0, ny = 0, top = 0; const one = (link: number, p: ArrayLike<number>, pad: number) => {
       const x = b.point(link, p); touching(this.set, x[0], x[1], x[2], pad, c[0], c[1], (s, q) => {
         const o = link * 3, W = b.W, V = b.V, dx = x[0] - b.P[o], dy = x[1] - b.P[o + 1], dz = x[2] - b.P[o + 2], vx = V[o] + W[o + 1] * dz - W[o + 2] * dy, vy = V[o + 1] + W[o + 2] * dx - W[o] * dz, vz = V[o + 2] + W[o] * dy - W[o + 1] * dx;
@@ -51,4 +53,13 @@ export class Barrier {
     // The points above only turn the bike. What stops it is the bike and the rail crumpling, which takes most of the speed into the rail within half a metre or so.
     const vn = b.u[0] * nx + b.u[1] * ny; if (worst && vn < -0.5 && c[2] < top + 0.4) { const F = (-b.totalMass * vn) / 0.016, tx = b.u[0] - vn * nx, ty = b.u[1] - vn * ny, f = (0.2 * F) / Math.max(1, Math.hypot(tx, ty)); b.force(L.main, c[0], c[1], c[2], nx * F - tx * f, ny * F - ty * f, 0); }
   };
+  /** Each wheel is kept a hand's breadth or two away, by a push on the whole bike that does not tip it over. */
+  private hold(b: Bike) {
+    const c = b.pos, m = b.totalMass; for (const [link, p] of TYRES) {
+      const x = b.point(link, p); touching(this.set, x[0], x[1], x[2], 0.3, c[0], c[1], (s, q) => {
+        const o = link * 3, wz = b.W[2], vx = b.V[o] - wz * (x[1] - b.P[o + 1]), vy = b.V[o + 1] + wz * (x[0] - b.P[o]), vn = vx * q.nx + vy * q.ny, N = m * Math.max(0, Math.min(110, 130 * q.pen - 18 * vn)), sx = vx - vn * q.nx, sy = vy - vn * q.ny, f = (0.08 * N) / Math.max(1, Math.hypot(sx, sy));
+        this.shove += N / m; this.by = s.what; b.force(L.main, c[0], c[1], c[2], q.nx * N - sx * f, q.ny * N - sy * f, 0); if (vn < -1.2) this.hits.push({ x: x[0], y: x[1], z: x[2], up: Math.max(0, x[2] - s.z), force: N, into: -vn, vx: sx, vy: sy, what: s.what }); return true;
+      });
+    }
+  }
 }

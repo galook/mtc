@@ -5,7 +5,7 @@ import { Markers } from '../render/markers';
 import type { View } from '../render/view';
 import { applyConditions, type Mode, type Simulation } from '../sim';
 import type { Place } from '../world/place';
-import { advise, Best, Cues, firmly, ownPlan, rideKey, SAY, timeAt, type Asked, type Cue } from './cues';
+import { advise, Best, Cues, firmly, ownPlan, rideKey, rode, SAY, timeAt, type Asked, type Cue } from './cues';
 import { h, segmented } from './dom';
 import { isRiding } from './keys';
 
@@ -13,8 +13,8 @@ type Who = 'computer' | 'best' | 'off';
 interface Wants { cues: boolean; line: boolean; ghost: Who }
 const FIRST: Record<'assist' | 'raw', Wants> = { assist: { cues: true, line: true, ghost: 'computer' }, raw: { cues: false, line: false, ghost: 'off' } };
 const KEYS: Record<'assist' | 'raw', [string[], string][]> = {
-  assist: [[['W'], 'throttle'], [['S'], 'brake'], [['A', 'D'], 'move across the lane'], [['P'], 'pause'], [['R'], 'start again']],
-  raw: [[['W'], 'throttle'], [['S'], 'front brake'], [['Space'], 'rear brake'], [['A', 'D'], 'lean, let go to come upright'], [['Q', 'E'], 'hang off'], [['P'], 'pause'], [['R'], 'start again']],
+  assist: [[['W'], 'throttle'], [['S'], 'brake, then roll back'], [['A', 'D'], 'move across the lane'], [['P'], 'pause'], [['R'], 'start again']],
+  raw: [[['W'], 'throttle'], [['S'], 'brake, then roll back'], [['Space'], 'rear brake'], [['A', 'D'], 'turn, let go to come upright'], [['Q', 'E'], 'hang off'], [['P'], 'pause'], [['R'], 'start again']],
 };
 const PREFS = 'turn-sim.coach';
 const store = (() => { try { return localStorage; } catch { return null; } })(), sec = (t: number) => `${t.toFixed(1)} s`;
@@ -91,8 +91,8 @@ export class Coach {
     this.far.style.transform = `scaleX(${soon ? Math.max(0, Math.min(1, c.dist / 60)) : c.act === 'brake' && z ? Math.max(0, Math.min(1, (v - z.v) / Math.max(1, z.v0 - z.v))) : 0})`;
   }
   private finish() {
-    const S = this.sim!, sm = S.samples, made = S.outcome === 'made it', ds = S.road.ds, line = Math.floor(sm[sm.length - 1].s / ds) * ds, /* when the front of the frame crossed the last whole metre, so the time does not depend on the frame rate */ t = timeAt(sm, line) ?? S.time, was = this.kept.time(this.key), counts = made && !this.slowmo, first = counts && this.kept.offer(this.key, t, sm), ref = this.track, at = ref && this.chase === 'computer' ? timeAt(ref, line) : null;
-    put(this.times, [made ? sec(t) : '', first ? (was ? `your best by ${(was - t).toFixed(1)} s` : 'your first time here') : was ? `best ${sec(was)}` : '', made && at != null ? `${sec(Math.abs(t - at))} ${t > at ? 'behind' : 'ahead of'} the computer` : '', made && this.slowmo ? 'slow motion, so it does not count' : ''].filter(Boolean).join(', '));
-    put(this.says, advise({ samples: sm, asked: this.asked, line: this.line, zones: this.cues!.zones, ds, outcome: S.outcome, cause: S.cause }).join(' ')); this.notes.hidden = !this.times.textContent && !this.says.textContent; if (first) { this.best = this.kept.ride(this.key); const [, mine] = this.pick.el.children as any as HTMLButtonElement[]; mine.disabled = !this.best; mine.title = ''; }
+    const S = this.sim!, sm = S.samples, made = S.outcome === 'made it', ds = S.road.ds, line = Math.floor(sm[sm.length - 1].s / ds) * ds, /* when the front of the frame crossed the last whole metre, so the time does not depend on the frame rate */ t = timeAt(sm, line) ?? S.time, was = this.kept.time(this.key), counts = made && !this.slowmo && S.leftAt < 0, first = counts && this.kept.offer(this.key, t, sm), ref = this.track, at = ref && this.chase === 'computer' ? timeAt(ref, line) : null;
+    put(this.times, [made ? sec(t) : '', first ? (was ? `your best by ${(was - t).toFixed(1)} s` : 'your first time here') : was ? `best ${sec(was)}` : '', made && at != null ? `${sec(Math.abs(t - at))} ${t > at ? 'behind' : 'ahead of'} the computer` : '', made && S.leftAt >= 0 ? 'off the road on the way, so it does not count' : made && this.slowmo ? 'slow motion, so it does not count' : ''].filter(Boolean).join(', '));
+    put(this.says, advise(rode(S, this.line, this.cues!.zones, this.asked)).join(' ')); this.notes.hidden = !this.times.textContent && !this.says.textContent; if (first) { this.best = this.kept.ride(this.key); const [, mine] = this.pick.el.children as any as HTMLButtonElement[]; mine.disabled = !this.best; mine.title = ''; }
   }
 }
