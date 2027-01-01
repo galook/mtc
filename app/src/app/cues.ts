@@ -86,7 +86,7 @@ export const firmly = (hard: number) => (hard > 0.5 ? 'hard' : hard > 0.22 ? 'fi
 const kmh = (v: number) => Math.round(v * 3.6), metres = (m: number) => `${Math.max(1, Math.round(m))} m`;
 
 /** What the player pressed, moment by moment. The bike slows by itself too, so only this tells whether someone braked. */
-export interface Asked { t: number; brake: boolean; gas: boolean }
+export interface Asked { t: number; brake: boolean; gas: boolean; /** Asked for more lean than is safe */ over?: boolean }
 export interface Ridden { samples: Sample[]; asked: Asked[]; line: Pick<Line, 'n' | 'v'>; zones: Zone[]; ds: number; outcome: Outcome; cause: string }
 /** One or two sentences on what to do differently, each worked out from the recorded ride against the plan. Says nothing rather than guess. */
 export function advise(r: Ridden): string[] {
@@ -111,6 +111,8 @@ export function advise(r: Ridden): string[] {
     // what the hands were doing in the half second before it went; the fall itself is not part of it
     let e = n - 1; while (e > 0 && Math.abs(up[e].lean) > 0.8) e--; const near = up.slice(Math.max(0, e - 30), e + 1), lean = Math.round(Math.max(...near.map((q) => Math.abs(q.lean))) * 57.3), brk = key.slice(Math.max(0, e - 30), e + 1).filter((q) => q.brake).length;
     if (brk > near.length * 0.4 && lean > 12) out.push(`You were on the brake while leaning ${lean}°. Finish braking before the bike leans.`);
+    // a held key leans the bike further and further
+    const hands = key.slice(Math.max(0, e - 30), e + 1), most = (f: (q: Asked | { brake: boolean; gas: boolean }) => boolean | undefined) => hands.filter(f).length > hands.length * 0.4; if (out.length < 2 && most((q) => 'over' in q && q.over)) out.push(`You held the key until the bike leaned further than the tyres hold${!brk && most((q) => q.gas) ? ', with the throttle open' : ''}. Tap it to keep a lean.`);
     const wide = up[e].d; /* recorded from the planned line, not from the middle of the road */ if (!out.length && Math.abs(wide) > 1.1) out.push(`You were ${Math.abs(wide).toFixed(1)} m to the ${wide > 0 ? 'left' : 'right'} of the line.`);
     if (!out.length && last.v < 3.4) out.push(`You were down to ${kmh(last.v)} km/h, too slow to keep a leaning bike up. Keep at least ${kmh(at(V, here))}.`);
     if (!out.length) out.push(`Your speed was within ${Math.max(1, Math.abs(kmh(up[e].v) - kmh(plan(e))))} km/h of the plan, so speed was not the reason.`);

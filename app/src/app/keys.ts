@@ -15,11 +15,11 @@ export const digit = (e: Press) => Number(/^(?:Digit|Numpad)(\d)$/.exec(e.code)?
 /** Most a key asks for without help: a push forward [m/s2], and shares of the front and the rear brake. `HELPED` is the same for the assisted ride, which turns it into a push of its own, see `tick` in sim.ts. */
 const PUSH = 3.2, FRONT = 0.32, REAR = 0.4, HELPED = { throttle: 0.75, brake: 0.55, rear: 0.6 };
 /**
- * Leaning with a key, without help. `SOON` is how long a held key takes to the lean the road just ahead needs [s], `MORE` how much of the full lean it adds each second after that, `SWAP` how fast a key for the other side takes
+ * Leaning with a key, without help. `SOON` is how long a held key takes to the lean the road just ahead needs [s], `MORE` how much of the safe lean it adds each second after that, `PAST` the same once the lean is no longer safe, up to `MOST`, which no tyre holds, `SWAP` how fast a key for the other side takes
  * the old lean away [1/s], and `FADE` how slowly the lean goes once the key is up [s]. Between two taps it hardly goes, so tapping holds a lean, and more of it the more of the time the key is down. Once the key has been up for about `GAP` [s] that
  * was no tap, the hand has let go: what the road does not need goes quickly. The rest keeps fading slowly, or the bike would stand up in the middle of a bend.
  */
-const SOON = 0.22, MORE = 0.7, SWAP = 5, FADE = 0.35, GAP = 0.15;
+const SOON = 0.22, MORE = 0.7, PAST = 0.35, MOST = 2.2, SWAP = 5, FADE = 0.35, GAP = 0.15;
 /** How long the throttle takes to follow the key, the same both ways, so that tapping half of the time is half throttle [s]. */
 const ROLL = 0.11;
 /** Slowest a leaning bike can still be balanced [m/s]. */
@@ -36,10 +36,10 @@ class Lever {
 
 /**
  * Turns keys, which are either down or up, into what two hands and a foot would do: a tap is a little, holding on is a lot.
- * A key cannot say "gently, I am leaning", so without help it leaves the tyres the grip that the lean needs. A trigger or a thumb can say it, and gets what it asks for.
+ * Without help nothing in here keeps the player from falling: who holds on too long leans too far, and the brakes and the throttle pull as hard in a bend as on a straight.
  */
 export class Keys {
-  private held: string[] = []; /** Went down and up again between two pictures: a tap all the same */ private brief: string[] = []; private fresh: string[] = []; /** Share of the full lean, right positive */ private steer = 0; /** How long no steering key has been down [s] */ private idle = 0; private gas = 0; private front = new Lever(); private rear = new Lever();
+  private held: string[] = []; /** Went down and up again between two pictures: a tap all the same */ private brief: string[] = []; private fresh: string[] = []; /** Share of the safe lean, right positive, and past 1 further than is safe */ private steer = 0; /** How long no steering key has been down [s] */ private idle = 0; private gas = 0; private front = new Lever(); private rear = new Lever();
   down(e: Press) { const p = placeOf(e); if (p in KEYS && !this.held.includes(p)) { this.held.push(p); this.fresh.push(p); } }
   up(e: Press) {
     // while Cmd is down a Mac does not say when other keys come up, so afterwards none of them can be trusted
@@ -51,7 +51,7 @@ export class Keys {
   private on(d: Does) { return this.held.some((p) => KEYS[p] === d) || this.brief.some((p) => KEYS[p] === d); }
   /** Of two opposite keys the one pressed last counts, so changing sides needs no clean release. */
   private side(minus: Does, plus: Does) { const all = [...this.held, ...this.brief]; for (let i = all.length - 1; i >= 0; i--) { const d = KEYS[all[i]]; if (d === minus) return -1; if (d === plus) return 1; } return 0; }
-  /** How much of the full lean the road just ahead needs at this speed, if it bends to that side, and a bit more. On a straight that is only a little: full lean would throw the bike across the road before anyone can let go. */
+  /** How much of the safe lean the road just ahead needs at this speed, if it bends to that side, and a bit more. On a straight that is only a little: full lean would throw the bike across the road before anyone can let go. */
   private need(S: Pick<Simulation, 'bike' | 'auto' | 'c'>, side: number) {
     const L = S.auto.line, v = S.bike.speed, at = S.auto.near.i, to = Math.min(L.n - 1, Math.round(at + 4 + v * 0.8)); let k = 0; for (let i = Math.max(0, at - 2); i <= to; i++) k = Math.max(k, -L.k[i] * side);
     return Math.min(1, (Math.atan((v * v * k) / 9.81) * 1.2 + 0.14) / fullLean(v, L.mu, S.c.maxLean));
@@ -60,7 +60,7 @@ export class Keys {
   private lean(dt: number, side: number, need: number) {
     for (let left = dt; left > 1e-9; left -= 0.002) { // in small steps, so that it feels the same at any number of pictures a second
       const h = Math.min(0.002, left), x = this.steer * side; this.idle = side ? 0 : this.idle + h;
-      if (!side) this.steer -= this.steer * (h / FADE) * (Math.abs(this.steer) > need ? Math.min(5, 1 + (this.idle / GAP) ** 2) : 1); else this.steer = side * (x < 0 ? Math.min(0, x + h * (SWAP - x / FADE)) : Math.min(1, x + h * (x < need ? need / SOON : MORE)));
+      if (!side) this.steer -= this.steer * (h / FADE) * (Math.abs(this.steer) > need ? Math.min(5, 1 + (this.idle / GAP) ** 2) : 1); else this.steer = side * (x < 0 ? Math.min(0, x + h * (SWAP - x / FADE)) : Math.min(MOST, x + h * (x < need ? need / SOON : x < 1 ? MORE : PAST)));
     }
     if (!side && Math.abs(this.steer) < 0.002) this.steer = 0;
   }
@@ -72,7 +72,7 @@ export class Keys {
     this.brief = []; this.fresh = [];
     if (S.mode !== 'raw') { I.throttle = this.gas * HELPED.throttle; I.brake = front * HELPED.brake; I.rear = rear * HELPED.rear; }
     else {
-      const mu = S.auto.line.mu, lat = Math.tan(Math.min(1.2, Math.max(Math.abs(b.lean), Math.abs(S.auto.lean.ref)))) / (0.65 * mu), left = Math.sqrt(Math.max(0, 1 - lat * lat)), firm = left * Math.min(1, mu / 1.05), [lo, hi] = b.driveRange(b.speed);
+      const firm = Math.min(1, S.auto.line.mu / 1.05) /* a wet or loose road is braked on more gently from the start */, [lo, hi] = b.driveRange(b.speed);
       // nobody can balance a leaning bike at walking pace: the brakes let go before that, and without the brakes the idling engine keeps it rolling
       const over = Math.max(Math.abs(b.lean), Math.abs(S.auto.lean.ref)) > 0.09, roll = over ? Math.max(0, Math.min(1, (b.speed - CRAWL) / 2)) : 1, part = (a: number) => Math.max(0, Math.min(1, (b.totalMass * a - lo) / (hi - lo)));
       I.brake = front * firm * roll * FRONT; I.rear = rear * firm * roll * REAR; I.throttle = Math.max(this.gas * part(PUSH * firm), I.brake + I.rear > 0.02 ? 0 : part(1.5) * Math.max(0, Math.min(1, CRAWL + 0.7 - b.speed)));

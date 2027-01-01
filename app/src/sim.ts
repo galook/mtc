@@ -95,7 +95,7 @@ export class Simulation {
       if (this.mode === 'assist') {
         // The help: the bike follows the road, the keys move it across, and brake and throttle only get the grip that cornering leaves over.
         const lat = (v * Math.abs(b.u[5])) / (0.9 * A.line.mu * 9.81); left = Math.sqrt(Math.max(0.04, 1 - lat * lat)); to = this.follow(h, -I.steer * Math.min(ACROSS, v * 0.35));
-      } else to = I.steer * fullLean(Math.max(1, v - 8 * out.brakeF - 3 * out.brakeR), A.line.mu, c.maxLean); // the player says how far to lean. Under braking the bike will soon be slower and can hold less
+      } else to = Math.sign(I.steer) * fullLean(Math.max(1, v - 8 * out.brakeF - 3 * out.brakeR), A.line.mu, c.maxLean, Math.abs(I.steer)); // the player says how far to lean, also further than the tyres hold. Under braking the bike will soon be slower and can hold less
       // the bike goes straight where the keys send it, until a tyre slides. Then the computer's rider has the bars, and has to catch it or fall
       const firm = S.update(b, to, Math.min(1, 0.15 + (0.85 * A.line.mu) / 1.1), h); if (S.hold >= 1) { A.lean.reset(S.lean); out.steer = firm; } else out.steer = S.hold * firm + (1 - S.hold) * A.lean.update(b, this.mode === 'assist' ? target : to, h);
       if (this.mode === 'assist') { // the keys ask for a push or a pull, and the rider's hand and foot give it smoothly

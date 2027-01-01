@@ -14,7 +14,7 @@ interface Wants { cues: boolean; line: boolean; ghost: Who }
 const FIRST: Record<'assist' | 'raw', Wants> = { assist: { cues: true, line: true, ghost: 'computer' }, raw: { cues: false, line: false, ghost: 'off' } };
 const KEYS: Record<'assist' | 'raw', [string[], string][]> = {
   assist: [[['W'], 'throttle'], [['S'], 'brake'], [['A', 'D'], 'move across the lane'], [['P'], 'pause'], [['R'], 'start again']],
-  raw: [[['W'], 'throttle'], [['S'], 'front brake'], [['Space'], 'rear brake'], [['A', 'D'], 'turn, let go to come upright'], [['Q', 'E'], 'hang off'], [['P'], 'pause'], [['R'], 'start again']],
+  raw: [[['W'], 'throttle'], [['S'], 'front brake'], [['Space'], 'rear brake'], [['A', 'D'], 'lean, tap to keep a lean, held too long you fall'], [['Q', 'E'], 'hang off'], [['P'], 'pause'], [['R'], 'start again']],
 };
 const PREFS = 'turn-sim.coach';
 const store = (() => { try { return localStorage; } catch { return null; } })(), sec = (t: number) => `${t.toFixed(1)} s`;
@@ -80,7 +80,7 @@ export class Coach {
     if (this.chase === 'computer' && this.shadow) this.shadow.ride.ride(this.phase === 'ride' ? 2.5 : 7, t + 25);
     const tr = this.track; if (tr) this.ghost.show(tr, t, a.pose[0], a.pose[1], dt, bright, this.view.cam.position);
     if (riding && S.time > this.seen) {
-      const step = S.time - this.seen; this.seen = S.time; if (rate < 1) this.slowmo = true; const I = S.input, near = S.auto.near; this.asked.push({ t: S.time, brake: I.brake > 0.05 || I.rear > 0.05, gas: I.throttle > 0.2 }); this.lastCue = this.cues!.step(near.i + near.t, S.bike.speed, step, (S as { letGo?: number }).letGo ?? (this.mode === 'raw' ? 60 : 6)); this.say(this.lastCue, S.bike.speed);
+      const step = S.time - this.seen; this.seen = S.time; if (rate < 1) this.slowmo = true; const I = S.input, near = S.auto.near; this.asked.push({ t: S.time, brake: I.brake > 0.05 || I.rear > 0.05, gas: I.throttle > 0.2, over: this.mode === 'raw' && Math.abs(I.steer) > 1.02 }); this.lastCue = this.cues!.step(near.i + near.t, S.bike.speed, step, (S as { letGo?: number }).letGo ?? (this.mode === 'raw' ? 60 : 6)); this.say(this.lastCue, S.bike.speed);
       if ((this.look -= dt) < 0) { this.look = 0.2; const at = tr && timeAt(tr, a.s), d = at == null ? null : a.t - at, who = this.chase === 'best' ? 'your best' : 'the computer'; put(this.gap, d == null ? (this.chase === 'computer' && this.shadow?.ride.fell ? 'The computer fell here' : '') : Math.abs(d) < 0.05 ? `Level with ${who}` : `${sec(Math.abs(d))} ${d > 0 ? 'behind' : 'ahead of'} ${who}`); }
       this.cue.hidden = !this.w.cues && !this.gap.textContent; this.ask.hidden = this.bar.hidden = !this.w.cues;
     } else if (this.phase === 'ride' && !riding) { this.cue.hidden = true; if (live && !this.over) { this.over = true; this.finish(); } }

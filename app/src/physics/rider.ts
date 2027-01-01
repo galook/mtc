@@ -44,9 +44,12 @@ function gains(v: number, TABLE: number[][]): [number, number, number] {
 
 /** Tightest circle [m] a full push on the controls asks for. Below it the bike would fall into the bend at walking pace. */
 const TIGHT = 5;
-/** The lean [rad] a full push on the controls asks for: what the surface holds with a little to spare, less at speed, where bumps take more of the grip, and at walking pace no tighter than a bike can turn. `most` is the lean the rider is willing to use [degrees]. */
-export function fullLean(v: number, mu: number, most: number, g = 9.81): number {
-  return Math.min((most * 0.94 * Math.PI) / 180, Math.atan(0.62 * mu * (1 - 0.012 * clamp(v - 14, 0, 30))), Math.atan((v * v) / (g * TIGHT)));
+/** Nothing holds a bike up this far over [rad]. */
+const FLAT = 1.1;
+/** The lean [rad] a full push on the controls asks for: what the surface holds with a little to spare, less at speed, where bumps take more of the grip, and at walking pace no tighter than a bike can turn. `most` is the lean the rider is willing to use [degrees].
+ * `share` is how much of that is asked for. More than 1 is further than is safe, and whether the bike stays up is for the tyres to say. Only at walking pace there is no more: it cannot turn tighter. */
+export function fullLean(v: number, mu: number, most: number, share = 1, g = 9.81): number {
+  const safe = Math.min((most * 0.94 * Math.PI) / 180, Math.atan(0.62 * mu * (1 - 0.012 * clamp(v - 14, 0, 30)))), tight = Math.atan((v * v) / (g * TIGHT)); return share > 1 ? Math.min(safe * share, tight, FLAT) : Math.min(safe, tight) * share;
 }
 
 /** Lean needed for a given lateral acceleration, including the tyre-width correction (Cossalter). */

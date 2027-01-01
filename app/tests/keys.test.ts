@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { digit, isRiding, Keys } from '../src/app/keys';
 import { flatRide, keysRide, laneRide, personRide, wild } from './keys';
-import type { Simulation } from '../src/sim';
+import { advise, type Asked } from '../src/app/cues';
+import { defaults } from '../src/physics/conditions';
+import { Simulation } from '../src/sim';
+import { bend } from './bend';
 import { ROADS, sim } from './roads';
 const key = (code: string, k = '') => ({ code, key: k }), all = Array.from({ length: ROADS.length }, (_, i) => i), name = (i: number, back = false) => `${ROADS[i].name}${back ? ' back' : ''}`;
 
@@ -14,15 +17,17 @@ describe('the keyboard', () => {
   });
   it('takes the side pressed last, and goes back to the other when that is let go', () => { const K = new Keys(); K.down(key('KeyA')); K.down(key('KeyD')); expect(ask(K).steer).toBeGreaterThan(0.9); K.down(key('KeyA')); /* a repeat of a held key is no new press */ expect(ask(K).steer).toBeGreaterThan(0.9); K.up(key('KeyD')); expect(ask(K).steer).toBeLessThan(-0.9); });
   it('leaves no key stuck after another window or a Mac shortcut', () => { for (const let_ of [(K: Keys) => K.clear(), (K: Keys) => K.up(key('MetaLeft', 'Meta')), (K: Keys) => K.up(key('KeyW', '∑'))]) { const K = new Keys(); K.down(key('KeyW', 'w')); let_(K); expect(ask(K).throttle).toBe(0); } });
-  it('no help: brakes less the further the bike leans', () => { const s = sim(0, false), K = new Keys(); s.mode = 'raw'; s.reset(); K.down(key('KeyS')); const at = (lean: number) => { s.auto.lean.ref = lean; for (let i = 0; i < 1500; i++) K.read(0.001, s); return s.input.brake; }; const up = at(0), over = at(0.55); expect(up).toBeGreaterThan(0.25); expect(over).toBeLessThan(up * 0.75); });
+  it('no help: brakes and drives as hard in a bend as on a straight', () => { const s = sim(0, false), at = (k: string, lean: number) => { const K = new Keys(); s.mode = 'raw'; s.reset(); s.time = 5; K.down(key(k)); s.auto.lean.ref = lean; for (let i = 0; i < 1500; i++) K.read(0.001, s); return k === 'KeyS' ? s.input.brake : s.input.throttle; }; expect(at('KeyS', 0)).toBeGreaterThan(0.25); for (const k of ['KeyS', 'KeyW']) expect(at(k, 0.55)).toBeCloseTo(at(k, 0), 5); });
 });
 
 describe('no help', () => {
   it('leans to the side of the key and stands up again, the same both ways', () => {
     for (const v of [35, 60, 90]) { const lean = (c: string) => { let most = 0; const s = flatRide('raw', v, 4, (t) => (t > 0.2 && t < 1 ? [c] : ['KeyW']), (q) => { most = Math.abs(q.bike.lean) > Math.abs(most) ? q.bike.lean : most; }); return [most * 57.3, s.bike.lean * 57.3]; }, [r, r1] = lean('KeyD'), [l] = lean('KeyA'); expect(r, `${v}`).toBeGreaterThan(5); expect(r, `${v}`).toBeLessThan(20); expect(l).toBeCloseTo(-r, 0); expect(Math.abs(r1), `${v} upright`).toBeLessThan(2.5); }
   });
-  it('a held key does not throw the bike down', () => { for (const v of [30, 60, 90]) for (const c of ['KeyA', 'KeyD']) expect(flatRide('raw', v, 6, (t) => (t > 0.2 ? [c, 'KeyW'] : ['KeyW'])).down, `${c} at ${v}`).toBe(false); });
+  it('a key held for 1.5 s is safe, and held on it leans the bike until it falls', () => { for (const v of [45, 60, 90]) for (const c of ['KeyA', 'KeyD']) { const held = (secs: number) => flatRide('raw', v, 6, (t) => (t > 0.2 && t < 0.2 + secs ? [c, 'KeyW'] : ['KeyW'])); expect(held(1.5).down, `${c} at ${v}`).toBe(false); const s = held(9); expect(s.outcome, `${c} at ${v}`).toMatch(/let go|grounded/); expect(s.crashAt, `${c} at ${v}`).toBeGreaterThan(2.5); } });
+  it('tapping keeps a lot of lean without falling, and brakes held with the lean bring it down sooner', () => { const at = (keys: (t: number) => string[]) => flatRide('raw', 100, 6, keys), D = (t: number) => (t > 0.2 ? ['KeyD'] : []), tapped = at((t) => ['KeyW', ...((t * 4) % 1 < 0.85 ? ['KeyD'] : [])]); expect(tapped.down).toBe(false); expect(tapped.maxLean * 57.3).toBeGreaterThan(25); const alone = at(D), brake = at((t) => [...D(t), ...(t > 1.4 ? ['KeyS'] : [])]); expect(alone.down && brake.down).toBe(true); expect(brake.crashAt).toBeLessThan(alone.crashAt - 0.5); });
   it('neither does pressing left and right at random', () => { for (const v of [35, 60, 90]) for (let q = 0; q < 6; q++) { const k = wild(q); expect(flatRide('raw', v, 8, (t) => { const w = k(t); return [...(w ? [w > 0 ? 'KeyD' : 'KeyA'] : []), 'KeyW']; }).down, `${v} km/h, ${q}`).toBe(false); } }, 60000);
+  it('after a fall from holding the key too long, says so', () => { const { road, at } = bend(400, 40, true, 0, 150), s = new Simulation(road, () => 0, defaults(), at), K = new Keys(), asked: Asked[] = []; s.mode = 'raw'; s.reset(); K.down(key('KeyD')); while (s.time < 8 && !s.finished) { K.read(1 / 60, s); s.advance(1 / 60); asked.push({ t: s.time, brake: false, gas: false, over: Math.abs(s.input.steer) > 1.02 }); } expect(s.down).toBe(true); const say = (a: Asked[]) => advise({ samples: s.samples, asked: a, line: s.line, zones: [], ds: road.ds, outcome: s.outcome, cause: s.cause }).join(' '); expect(say(asked)).toMatch(/held the key until the bike leaned further than the tyres hold/); expect(say(asked.map((q) => ({ ...q, over: false })))).not.toMatch(/held the key/); });
   it('stops upright when told to', () => { const s = flatRide('raw', 50, 6, (t) => (t > 0.3 ? ['KeyS'] : [])); expect(s.outcome).toBe('stopped'); expect(Math.abs(s.bike.lean)).toBeLessThan(0.05); });
   it('a practised player gets round most real bends', () => { const bad: string[] = []; for (const i of all) for (const back of [false, true]) if (personRide(i, back).outcome !== 'made it') bad.push(name(i, back)); console.log('did not make it:', bad.join(', ')); expect(bad.length).toBeLessThan(18); }, 120000);
 });
@@ -45,9 +50,9 @@ describe('no wobble', () => {
   it.each(['raw', 'assist'] as const)('%s: one press is one lean, over and back up', (mode) => {
     for (const v of [30, 60, 90, 130]) for (const c of ['KeyA', 'KeyD']) { const lean: number[] = []; (mode === 'raw' ? flatRide : laneRide)(mode, v, 6, (t) => (t > 0.3 && t < 1 ? [c] : []), (q) => { lean.push(q.bike.lean * 57.3); }); const way = c === 'KeyD' ? 1 : -1, other = Math.max(...lean.map((x) => -x * way)); expect(Math.max(...lean.map((x) => x * way)), `${c} ${v}`).toBeGreaterThan(3); if (mode === 'raw') expect(other, `${c} at ${v}: leaned to the other side`).toBeLessThan(0.6); expect(swings(lean), `${c} at ${v}`).toBeLessThan(mode === 'raw' ? 3 : 5); expect(Math.max(...lean.slice(-1000).map(Math.abs)), `${c} at ${v}: still leaning`).toBeLessThan(0.5); }
   });
-  it.each(['raw', 'assist'] as const)('%s: the bike does what the hands want on a real road, however wildly the keys are pressed', (mode) => {
-    for (const i of [0, 9, 18]) { const s = sim(i, false); s.mode = mode; s.reset(); const K = new Keys(), w = wild(i), off: number[] = [], bars: number[] = []; for (let f = 0; f < 60 * 8 && !s.finished; f++) { const k = w(s.time); K.up(key('KeyA')); K.up(key('KeyD')); if (k) K.down(key(k > 0 ? 'KeyD' : 'KeyA')); if (f % 120 > 90) K.down(key('KeyS')); else K.up(key('KeyS')); K.read(1 / 60, s); s.advance(1 / 60); off.push(Math.abs(s.bike.lean - (s as any).steady.lean) * 57.3); bars.push(s.bike.q[7] * 57.3); }
-      expect(off.length, `${ROADS[i].name}`).toBeGreaterThan(100); const sorted = off.sort((a, b) => a - b); expect(sorted[Math.floor(sorted.length * 0.95)], `${ROADS[i].name}`).toBeLessThan(3); const shake = bars.slice(2).map((x, j) => Math.abs(x - 2 * bars[j + 1] + bars[j])).sort((a, b) => a - b); expect(shake[Math.floor(shake.length * 0.95)], `${ROADS[i].name}: bars`).toBeLessThan(1); }
+  it.each(['raw', 'assist'] as const)('%s: as long as the tyres grip, the bike does what the hands want on a real road, however wildly the keys are pressed', (mode) => {
+    for (const i of [0, 9, 18]) { const s = sim(i, false); s.mode = mode; s.reset(); const K = new Keys(), w = wild(i), off: number[] = [], bars: number[] = []; for (let f = 0; f < 60 * 8 && !s.finished; f++) { const k = w(s.time); K.up(key('KeyA')); K.up(key('KeyD')); if (k) K.down(key(k > 0 ? 'KeyD' : 'KeyA')); if (f % 120 > 90) K.down(key('KeyS')); else K.up(key('KeyS')); K.read(1 / 60, s); s.advance(1 / 60); if ((s as any).steady.hold < 1) continue; off.push(Math.abs(s.bike.lean - (s as any).steady.lean) * 57.3); bars.push(s.bike.q[7] * 57.3); }
+      expect(off.length, `${ROADS[i].name}`).toBeGreaterThan(90); const sorted = off.sort((a, b) => a - b); expect(sorted[Math.floor(sorted.length * 0.95)], `${ROADS[i].name}`).toBeLessThan(2); const shake = bars.slice(2).map((x, j) => Math.abs(x - 2 * bars[j + 1] + bars[j])).sort((a, b) => a - b); expect(shake[Math.floor(shake.length * 0.95)], `${ROADS[i].name}: bars`).toBeLessThan(1); }
   });
   // a smooth hand on the throttle, so that only the steering can make it sway
   it('assisted, hands off: follows the road without weaving', () => {
