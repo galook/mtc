@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { digit, isRiding, Keys } from '../src/app/keys';
 import { flatRide, keysRide, laneRide, personRide, wild } from './keys';
+import type { Simulation } from '../src/sim';
 import { ROADS, sim } from './roads';
 const key = (code: string, k = '') => ({ code, key: k }), all = Array.from({ length: ROADS.length }, (_, i) => i), name = (i: number, back = false) => `${ROADS[i].name}${back ? ' back' : ''}`;
 
@@ -24,6 +25,18 @@ describe('no help', () => {
   it('neither does pressing left and right at random', () => { for (const v of [35, 60, 90]) for (let q = 0; q < 6; q++) { const k = wild(q); expect(flatRide('raw', v, 8, (t) => { const w = k(t); return [...(w ? [w > 0 ? 'KeyD' : 'KeyA'] : []), 'KeyW']; }).down, `${v} km/h, ${q}`).toBe(false); } }, 60000);
   it('stops upright when told to', () => { const s = flatRide('raw', 50, 6, (t) => (t > 0.3 ? ['KeyS'] : [])); expect(s.outcome).toBe('stopped'); expect(Math.abs(s.bike.lean)).toBeLessThan(0.05); });
   it('a practised player gets round most real bends', () => { const bad: string[] = []; for (const i of all) for (const back of [false, true]) if (personRide(i, back).outcome !== 'made it') bad.push(name(i, back)); console.log('did not make it:', bad.join(', ')); expect(bad.length).toBeLessThan(18); }, 120000);
+});
+
+// Pressing again and again is how people ride with keys. It once got no further than 8 degrees of lean, threw the assisted bike from side to side, and slowed down a bike whose throttle was tapped.
+describe('repeated presses', () => {
+  const tap = (code: string, hz: number, part: number, also: string[] = []) => (t: number) => [...also, ...(t > 0.3 && ((t - 0.3) * hz) % 1 < part ? [code] : [])];
+  const late = (mode: 'raw' | 'assist', v: number, secs: number, keys: (t: number) => string[], of: (s: Simulation) => number, from = secs - 2) => { const a: number[] = []; (mode === 'raw' ? flatRide : laneRide)(mode, v, secs, keys, (q) => { if (q.time > from) a.push(of(q)); }); return a; }, mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length, lean = (q: Simulation) => q.bike.lean * 57.3;
+  it.each([2, 3, 4, 6])('no help, %i a second: the longer the taps, the further it leans, and it holds that lean', (hz) => { let was = 1; for (const [part, least] of [[0.2, 1.5], [0.5, 1.4], [0.65, 1.2], [0.85, 1.4]]) { const a = late('raw', 60, 6, tap('KeyD', hz, part, ['KeyW']), lean), m = mean(a); expect(m, `${part}`).toBeGreaterThan(was * least); expect(Math.max(...a) - Math.min(...a), `${part}: sways`).toBeLessThan(4); was = m; } expect(was).toBeGreaterThan(25); });
+  it('no help: letting go for a moment hardly changes the lean, letting go for good brings the bike upright', () => { const a = late('raw', 60, 5, (t) => ['KeyW', ...((t > 0.3 && t < 2.5) || (t > 2.6 && t < 4) ? ['KeyD'] : [])], lean, 2.5), at = (t: number) => a[Math.round((t - 2.5) * 1000)]; expect(Math.min(...a.slice(0, 1400))).toBeGreaterThan(a[0] * 0.8); expect(at(4.6)).toBeLessThan(at(4) * 0.33); });
+  it('no help: what the keys ask for never jumps, at any number of pictures a second', () => { const end: number[] = []; for (const fps of [30, 60, 144]) { const s = sim(0, false), K = new Keys(); s.mode = 'raw'; s.reset(); s.line.k.fill(0); let was = 0; const go = (secs: number) => { for (let i = 0; i < Math.round(secs * fps); i++) { K.read(1 / fps, s); expect(Math.abs(s.input.steer - was)).toBeLessThan(12 / fps); was = s.input.steer; } }; for (const [side, secs] of [['KeyD', 1.5], ['', 0.1], ['KeyD', 0.2], ['KeyA', 0.3], ['', 0.1], ['KeyD', 0.4]] as const) { if (side) K.down(key(side)); go(secs); if (side) K.up(key(side)); } end.push(was); } expect(Math.max(...end) - Math.min(...end)).toBeLessThan(0.03); });
+  it('a tap that is over before the next picture still counts, once', () => { const s = sim(0, false), K = new Keys(); s.mode = 'raw'; s.reset(); K.down(key('KeyD')); K.up(key('KeyD')); K.read(1 / 60, s); const one = s.input.steer; expect(one).toBeGreaterThan(0); K.read(1 / 60, s); expect(s.input.steer).toBeLessThan(one); });
+  it.each([2, 3, 4, 6])('assisted, %i a second: one sweep across and no rocking', (hz) => { for (const v of [40, 60, 90]) { const a = late('assist', v, 4, (t) => (t < 3.3 ? tap('KeyD', hz, 0.5)(t) : []), lean, 0); expect(Math.max(...a.map(Math.abs)), `${v}`).toBeLessThan(16); let n = 0, dir = 0, far = 0; for (const x of a) { if (dir >= 0 ? x > far : x < far) { far = x; dir ||= 1; } else if (Math.abs(x - far) > 4) { dir = -dir; far = x; n++; } } expect(n, `${v} km/h: swings`).toBeLessThan(4); } });
+  it.each(['raw', 'assist'] as const)('%s: a throttle tapped half of the time gives half the push, however quick the taps', (mode) => { const gain = (keys: (t: number) => string[]) => { const v = late(mode, 50, 4, keys, (q) => q.bike.speed * 3.6); return v.at(-1)! - v[0]; }, none = gain(() => []), all = gain((t) => (t > 0.3 ? ['KeyW'] : [])); for (const hz of [2, 4, 6]) { const share = (gain(tap('KeyW', hz, 0.5)) - none) / (all - none); expect(share, `${hz}`).toBeGreaterThan(0.4); expect(share, `${hz}`).toBeLessThan(0.7); } });
 });
 
 describe('no wobble', () => {

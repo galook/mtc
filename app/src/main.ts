@@ -190,7 +190,7 @@ const stand = () => { if (live && !document.documentElement.classList.contains('
 addEventListener('keydown', (e) => {
   if (busy) { if (e.key === 'Escape') leave(); return; }
   if (ride.hidden || typing(e) || e.metaKey || e.ctrlKey) return; const k = e.key.toLowerCase(), v = (['chase', 'rider', 'roadside', 'drone', 'orbit', 'replay'] as CamMode[])[digit(e) - 1];
-  if (v) setCam(v); else if (k === 'r') begin(); else if (k === 'h') panels(); else if (!e.repeat && (k === 'p' || (k === 'escape' && live && (coach.paused || !coach.still) && !panel.el.contains(e.target as Node) && !tele.el.contains(e.target as Node)))) toggle(); else if (k === ' ' && !live && (e.target as HTMLElement).tagName !== 'BUTTON') toggle(); else if (!live) return;
+  if (e.repeat) { /* a key that is held down says so again and again, and only the first time counts */ } else if (v) setCam(v); else if (k === 'r') begin(); else if (k === 'h') panels(); else if ((k === 'p' || (k === 'escape' && live && (coach.paused || !coach.still) && !panel.el.contains(e.target as Node) && !tele.el.contains(e.target as Node)))) toggle(); else if (k === ' ' && !live && (e.target as HTMLElement).tagName !== 'BUTTON') toggle(); else if (!live) return;
   if (live) { keys.down(e); if ((e.target as HTMLElement) !== canvas) canvas.focus(); } if (k === ' ' || k.startsWith('arrow')) e.preventDefault(); // or the page scrolls
 });
 addEventListener('keyup', (e) => keys.up(e)); addEventListener('blur', () => { keys.clear(); stand(); }); document.addEventListener('visibilitychange', () => { if (document.hidden) { keys.clear(); stand(); } });

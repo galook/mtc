@@ -11,8 +11,6 @@ import { RUB, Wreck, type Rub } from './ride/wreck';
 import { findCorner, nearest, type RoadPath } from './world/road';
 import { RoadSurface, type HeightFn } from './world/surface';
 
-/** Keys are on or off; this builds the push up and lets it go the way hands would. Letting go is slower than changing sides, so that a bend can be ridden with a few presses. */
-export const keyPush = (now: number, want: number, dt: number) => { const up = want * now >= 0 && Math.abs(want) > Math.abs(now), r = dt * (up ? 3 : want ? 3.5 : 2); return now + Math.max(-r, Math.min(r, want - now)); };
 export type Mode = 'auto' | 'assist' | 'raw';
 /** How much is ridden: from a little before the chosen bend to just after it, or all of the road that is built. */
 export type Extent = 'bend' | 'road';
@@ -20,8 +18,8 @@ export type Outcome = 'riding' | 'made it' | 'low-side: front tyre let go' | 'lo
 export interface PlayerInput { steer: number; throttle: number; brake: number; rear: number; hang: number }
 export interface Sample { t: number; s: number; d: number; v: number; lean: number; tq: number; steer: number; useF: number; useR: number; fzF: number; fzR: number; ax: number; ay: number; peak: number; thr: number; brk: number; scr: number; gear: number; rpm: number; pose: Float32Array; body: Float32Array | null; /** Loose parts, see PN in ride/wreck.ts */ bits: Float32Array | null; /** Everything rubbing on the ground */ rubs: Rub[] }
 const NONE: Rub[] = [];
-/** Assisted riding: speed across the road at a full push [m/s], how quickly it is there and never less than `LEAST` [m/s2], how far from the edge of the asphalt it stops [m], the share of the grip that bend and swerve may use together, the tightest bend it cuts into [m], how far ahead it looks [s], and how long a lean takes to build up [s]. */
-const ACROSS = 4, QUICK = 6, LEAST = 0.8, EDGE = 1.1, SPARE = 0.58, TIGHTEST = 8, SEE = 0.5, LATE = 0.22;
+/** Assisted riding: speed across the road at a full push [m/s], how eagerly the bike goes to the place the player has chosen [1/s], how quickly it may move there and never less than `LEAST` [m/s2], how far from the edge of the asphalt it stops [m], the share of the grip that bend and swerve may use together, the tightest bend it cuts into [m], how far ahead it looks [s], and how long a lean takes to build up [s]. */
+const ACROSS = 3.2, EAGER = 2, QUICK = 6, LEAST = 0.8, EDGE = 1.1, SPARE = 0.58, TIGHTEST = 8, SEE = 0.5, LATE = 0.22;
 /** How fast the assisted rider's brakes come off once the key is let go [m/s3]. */
 const LET_GO = 16;
 
@@ -45,7 +43,7 @@ export class Simulation {
   outcome: Outcome = 'riding'; cause = ''; down = false; time = 0; samples: Sample[] = []; startIndex = 0; crashAt = -1; /** When everything had come to rest after a fall, -1 until then */ settledAt = -1; private calm = 0; private lying = 0; maxLean = 0; minGrip = 1; apexSpeed = 0;
   doll: Ragdoll | null = null; wreck: Wreck | null = null;
   /** Rails, stones and trees; without them the ground beside the road is empty */ solids: Solids | null = null; private barrier: Barrier | null = null;
-  private acc = 0; private recAt = 0; private slipF = 0; private slipR = 0; private fired = 0; private prevLean = 0; private gustT = 0; private offT = 0; private reachedEnd = false; private slideSide = 0; private pull = 0; private steady = new Steady(); private move = { at: 0, rate: 0, push: 0 };
+  private acc = 0; private recAt = 0; private slipF = 0; private slipR = 0; private fired = 0; private prevLean = 0; private gustT = 0; private offT = 0; private reachedEnd = false; private slideSide = 0; private pull = 0; private steady = new Steady(); private move = { to: 0, at: 0, rate: 0, push: 0 };
   constructor(public road: RoadPath, ground: HeightFn, public c: Conditions, public cornerAt: number) {
     this.corner = findCorner(road, cornerAt, 12); this.surface = new RoadSurface(road, ground, c); this.reset();
   }
@@ -66,7 +64,7 @@ export class Simulation {
     this.startIndex = bi; const v0 = Math.min(L.v[bi], Math.sqrt(0.9 / Math.max(1e-5, ...Array.from(L.k.slice(bi, bi + clear), Math.abs)))); for (let i = bi; i < L.n; i++) { const m = Math.sqrt(v0 * v0 + 2 * 2.4 * (i - bi) * ds); if (m >= L.v[i]) break; L.v[i] = m; }
     const i = this.startIndex, l = this.line, z = this.surface.height(l.x[i], l.y[i]), r = this.road, pitch = Math.atan2(r.z[Math.min(r.n - 1, i + 2)] - r.z[Math.max(0, i - 2)], 4 * r.ds);
     b.reset(l.x[i], l.y[i], z, l.hdg[i], l.v[i], pitch); this.auto.reset(b); this.auto.at(i); this.surface.at(i);
-    this.outcome = 'riding'; this.cause = ''; this.down = false; this.doll = this.wreck = null; this.time = 0; this.samples = []; this.acc = this.recAt = this.slipF = this.slipR = this.fired = this.offT = 0; this.crashAt = this.settledAt = -1; this.calm = this.lying = 0; this.maxLean = 0; this.minGrip = 1; this.reachedEnd = false; this.apexSpeed = l.v[this.corner.apex]; this.prevLean = 0; this.slideSide = this.pull = this.gustT = 0; this.steady.reset(); this.move = { at: 0, rate: 0, push: 0 };
+    this.outcome = 'riding'; this.cause = ''; this.down = false; this.doll = this.wreck = null; this.time = 0; this.samples = []; this.acc = this.recAt = this.slipF = this.slipR = this.fired = this.offT = 0; this.crashAt = this.settledAt = -1; this.calm = this.lying = 0; this.maxLean = 0; this.minGrip = 1; this.reachedEnd = false; this.apexSpeed = l.v[this.corner.apex]; this.prevLean = 0; this.slideSide = this.pull = this.gustT = 0; this.steady.reset(); this.move = { to: 0, at: 0, rate: 0, push: 0 };
     this.controls = { steer: 0, throttle: 0, brakeF: 0, brakeR: 0, hang: 0 };
   }
   /** Ground height for things that have come off. Looks near the last answer first, and everywhere once that is off the road. */
@@ -118,7 +116,8 @@ export class Simulation {
   }
 
   /**
-   * Assisted: the lean that keeps the bike on the road, and moves it across at `want` [m/s] to the left. It stays short of the edges, and off the inside of a bend that would then be too tight for this speed.
+   * Assisted: the lean that keeps the bike on the road, and moves it across. The keys move the place to ride at, by `want` [m/s] to the left, and the bike goes there in one sweep: taps add up to a place instead of each
+   * pushing the bike over and catching it again. It stays short of the edges, and off the inside of a bend that would then be too tight for this speed.
    * It steers for a place ahead, as people do. Following the line under the wheels would copy every kink of the map's road into the lean.
    */
   private follow(h: number, want: number) {
@@ -130,9 +129,11 @@ export class Simulation {
     lo = Math.min(0, lo); hi = Math.max(0, hi); // the planned line is always allowed
     // moving across takes lean of its own, and in a bend only as much as the bend leaves over
     const toL = slow * Math.max(LEAST, Math.min(QUICK, grip - v * v * kl)), toR = slow * Math.max(LEAST, Math.min(QUICK, grip - v * v * kr));
+    // the place is never further off than a full push needs, so letting go soon stops the bike, and a key for the other side turns it round at once
+    const far = ACROSS / EAGER; if (want * (m.to - m.at) < 0) m.to += (m.at - m.to) * Math.min(1, 15 * h); m.to = Math.max(lo, Math.min(hi, Math.max(m.at - far, Math.min(m.at + far, m.to + want * h))));
     // slower the closer it gets to where it must stop, and back again when that place has moved
-    const near = (room: number, stop: number) => (room > 0 ? Math.min(Math.sqrt(1.2 * stop * room), 4 * room) : 1.3 * room), rate = Math.max(-ACROSS, Math.min(ACROSS, Math.max(-near(m.at - lo, toL), Math.min(near(hi - m.at, toR), want))));
-    m.push = Math.max(-toR, Math.min(toL, (rate - m.rate) * 9)); m.rate += m.push * h; m.at += m.rate * h; A.shift = m.at; A.shiftRate = m.rate; A.shiftPush = m.push;
+    const near = (room: number, stop: number) => (room > 0 ? Math.min(Math.sqrt(1.2 * stop * room), 4 * room) : 1.3 * room), rate = Math.max(-ACROSS, Math.min(ACROSS, Math.max(-near(m.at - lo, toL), Math.min(near(hi - m.at, toR), EAGER * (m.to - m.at)))));
+    m.push = Math.max(-toR, Math.min(toL, (rate - m.rate) * 4 * EAGER)); m.rate += m.push * h; m.at += m.rate * h; A.shift = m.at; A.shiftRate = m.rate; A.shiftPush = m.push;
     // a lean takes a moment to build up, so this steers from where the bike will be by then
     const w = b.u[5] * LATE, h0 = Math.atan2(b.u[1], b.u[0]), hd = h0 + w, on = b.speed * LATE, see = 2.5 + v * SEE, s = Math.min(L.n - 1.001, at + A.near.t + (see + on) / this.road.ds), j = Math.floor(s), f = s - j, q = m.at + (m.rate * (see + on)) / v, dir = L.hdg[j];
     const x = L.x[j] + (L.x[j + 1] - L.x[j]) * f - Math.sin(dir) * q - b.pos[0] - on * Math.cos(h0 + w / 2), y = L.y[j] + (L.y[j + 1] - L.y[j]) * f + Math.cos(dir) * q - b.pos[1] - on * Math.sin(h0 + w / 2);

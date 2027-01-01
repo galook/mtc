@@ -17,14 +17,14 @@ A ride covers the whole road that is built, about 850 m. "Just the bend" keeps t
 
 Keys: W throttle, S brake, A and D left and right, or the arrow keys, Space rear brake, Q and E hang off (no help mode), R start again, P or Esc pause, O settings, I ride data, H hide everything but the picture, 1 to 6 views.
 
-They work by their place on the keyboard, so they lie under the same fingers on a Czech or French one. A tap is a little, holding on is more, and of two opposite keys the last one pressed counts.
+They work by their place on the keyboard, so they lie under the same fingers on a Czech or French one. A tap is a little, holding on is more, taps add up, and of two opposite keys the last one pressed counts.
 
-- "You, assisted": the bike follows the road, A and D move it across. A held key stops short of the edge, and moving across takes only the grip the bend leaves over.
-- "You, no help": A and D say how far to lean, letting go brings the bike upright, and nobody follows the road for you. A key asks for about the lean the next stretch of road needs, on a straight only a little, and for all of it when it is held longer. It brakes less the further the bike leans. Thumbs and gamepads get all they ask for.
+- "You, assisted": the bike follows the road, A and D move the place in the lane it rides at, and it goes there in one sweep, however often they are tapped. A held key stops short of the edge, and moving across takes only the grip the bend leaves over.
+- "You, no help": A and D say how far to lean, letting go brings the bike upright, and nobody follows the road for you. A key soon gives about the lean the next stretch of road needs, on a straight only a little, and from there more and more up to all of it. The lean stays between two taps, so tapping holds it: the more of the time the key is down, the further the bike leans. It brakes less the further the bike leans. Thumbs and gamepads get all they ask for.
 
 In both of them only the steering is that of a game (`src/physics/steady.ts`): the bike goes straight to the lean you ask for, instead of being balanced through its bars, which with keys never stopped swaying. Grip, brakes and falls are the real ones, the same as in the computer's ride. Once the tyres have nothing left, or a cylinder touches down, that help lets go and the bike falls.
 
-`src/app/keys.ts` is where keys become hands and feet. `tools/keys.ts` rides every bend that way.
+`src/app/keys.ts` is where keys become hands and feet. `tools/keys.ts` rides every bend that way. Nothing in there may depend on when a key went down last, or repeated presses start from nothing again and again.
 
 On a phone: the left thumb steers, the right thumb pushes up for throttle and down to brake, and a button works the rear brake. Settings has "This device" at the end, with tilt steering and the picture detail. Phones start with the light set of textures; `?detail=full` or `?detail=light` in the address asks for one.
 
